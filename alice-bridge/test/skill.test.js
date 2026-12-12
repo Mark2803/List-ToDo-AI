@@ -156,7 +156,7 @@ test('настройка проекта: создаёт «Чайный маст�
   const api = {
     async call(method, path, body) {
       calls.push([method, path, body]);
-      if (method === 'GET' && path === '/projects') return [{ id: 1, title: 'Inbox' }, { id: -1, title: 'Фильтр' }];
+      if (method === 'GET' && (path === '/projects' || path === '/projects?is_archived=true')) return [{ id: 1, title: 'Inbox' }, { id: -1, title: 'Фильтр' }];
       if (method === 'PUT' && path === '/projects') return { id: 5, title: body.title };
       if (method === 'GET' && path === '/projects/5/views') return [{ id: 11, view_kind: 'list', position: 100 }, { id: 12, view_kind: 'gantt', position: 200 }];
       return {};
@@ -169,6 +169,7 @@ test('настройка проекта: создаёт «Чайный маст�
   const viewUpdate = calls.find(([m, p]) => m === 'POST' && p === '/projects/5/views/12');
   assert.ok(viewUpdate && viewUpdate[2].position < 100);
   assert.strictEqual(tasks[0].project_id, 5);
+  assert.ok(calls.some(([m, p]) => m === 'DELETE' && p === '/projects/1')); // «Входящие» удалены
 });
 
 test('день недели + время от Алисы; «завтра» без разметки', async () => {

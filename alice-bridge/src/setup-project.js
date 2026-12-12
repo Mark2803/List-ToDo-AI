@@ -77,18 +77,27 @@ async function setupProject(api, log = console) {
   } catch (err) {
     log.log(`Проект по умолчанию поменять не удалось (${err.status || err.message}) — сделайте вручную: аватар справа вверху → «Настройки» → «Общие» → «Проект по умолчанию» → «Чайный мастер».`);
   }
-  const fresh = (await api.call('GET', '/projects')) || [];
-  const openIds = new Set((await api.openTasks()).map((t) => t.project_id));
-  for (const p of fresh.filter((x) => x.id > 0 && !x.is_archived && INBOX.has(String(x.title).trim().toLowerCase()))) {
-    if (openIds.has(p.id)) { log.log(`«${p.title}» не убираю: там есть открытые задачи`); continue; }
+  // «Входящие» не нужны (решение Марка 12.12.2026 — удалить): все их задачи, и выполненные тоже,
+  // сначала переносятся в «Чайный мастер», потом сам проект удаляется
+  const allRaw = await api.call('GET', '/projects?is_archived=true');
+  const all = Array.isArray(allRaw) ? allRaw : [];
+  for (const p of all.filter((x) => x.id > 0 && x.id !== project.id && INBOX.has(String(x.title).trim().toLowerCase()))) {
     try {
-      const full = await api.call('GET', `/projects/${p.id}`);
-      await api.call('POST', `/projects/${p.id}`, { ...full, is_archived: true });
-      log.log(`«${p.title}» убраны в архив (вернуть: «Проекты» → «Показать архив»)`);
+      if (p.is_archived) {
+        const full = await api.call('GET', `/projects/${p.id}`);
+        await api.call('POST', `/projects/${p.id}`, { ...full, is_archived: false }); // из архива нельзя переносить
+      }
+      const insideRaw = await api.call('GET', `/tasks?filter=${encodeURIComponent(`project = ${p.id}`)}&per_page=500`);
+      const inside = Array.isArray(insideRaw) ? insideRaw : [];
+      for (const t of inside) await api.updateTask(t.id, { project_id: project.id });
+      await api.call('DELETE', `/projects/${p.id}`);
+      log.log(`Проект «${p.title}» удалён${inside.length ? ` (его задачи — ${inside.length} — перенесены в «${project.title}»)` : ''}`);
     } catch (err) {
-      log.log(`«${p.title}» убрать в архив не удалось (${err.status || err.message})`);
+      log.log(`Проект «${p.title}» удалить не удалось (${err.status || err.message})${err.status === 412 ? ' — сначала сделайте «Чайный мастер» проектом по умолчанию (см. выше) и запустите ещё раз' : ''}`);
     }
   }
+  const freshRaw = await api.call('GET', '/projects');
+  const fresh = Array.isArray(freshRaw) ? freshRaw : [];
   for (const f of fresh.filter((x) => x.id < -1 && /^(мои открытые задачи|my open tasks)$/i.test(String(x.title).trim()))) {
     try {
       await api.call('DELETE', `/filters/${-f.id - 1}`);
