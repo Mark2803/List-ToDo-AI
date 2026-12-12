@@ -37,6 +37,7 @@ bash /opt/list-todo-ai/deploy/install-alice.sh
 **7. Карточка в «Менеджменте»** — в репозитории TeaMarketV2 (ветка `рефакторинг`), выкладка сайта по его `CLAUDE.md`.
 
 Обновление кода посредника позже: `bash /opt/list-todo-ai/deploy/update.sh`.
+Заменить токен Vikunja (истёк или вставился с ошибкой — Алиса отвечает «Не получилось связаться со списком задач»): `bash /opt/list-todo-ai/deploy/set-token.sh`.
 
 ## Навык в Яндекс Диалогах
 
