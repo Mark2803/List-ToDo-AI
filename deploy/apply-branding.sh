@@ -39,6 +39,8 @@ if ! grep -q 'tmAssistant' <<<"$js"; then
   ls -l /opt/list-todo-ai/branding/ || true
   exit 1
 fi
+sw=$(curl -fsS "https://$DOMAIN/sw.js" || true)
+grep -q 'Замена служебного' <<<"$sw" && echo "Старые копии страниц в браузерах будут очищены (свой sw.js)" || echo "ВНИМАНИЕ: /sw.js отдаёт не наш файл"
 code=$(curl -s -o /dev/null -w '%{http_code}' "https://$DOMAIN/alice/history")
 [ "$code" = "401" ] && echo "Окно помощника: сервер на месте (без входа не пускает — так и надо)" || echo "ВНИМАНИЕ: /alice/history ответил $code (ждали 401)"
 echo "ГОТОВО: обновите страницу (Ctrl+F5, при необходимости дважды)"
