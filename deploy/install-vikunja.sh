@@ -5,15 +5,20 @@ set -euo pipefail
 
 VERSION="${VIKUNJA_VERSION:-2.8.0}"
 DOMAIN="${DOMAIN:-todo.tea-master-team.ru}"
-URL="https://dl.vikunja.io/vikunja/${VERSION}/vikunja-v${VERSION}-linux-amd64-full.zip"
 
 [ "$(id -u)" -eq 0 ] || { echo "Запустите от root"; exit 1; }
 
 echo "==> Скачиваю Vikunja ${VERSION}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-if ! curl -fsSL "$URL" -o "$TMP/vikunja.zip"; then
-  echo "Не удалось скачать $URL"
+# С версии 2.x папка называется v2.8.0, раньше — 2.8.0; пробуем обе
+OK=""
+for URL in "https://dl.vikunja.io/vikunja/v${VERSION}/vikunja-v${VERSION}-linux-amd64-full.zip" \
+           "https://dl.vikunja.io/vikunja/${VERSION}/vikunja-v${VERSION}-linux-amd64-full.zip"; do
+  if curl -fsSL "$URL" -o "$TMP/vikunja.zip"; then OK=1; break; fi
+done
+if [ -z "$OK" ]; then
+  echo "Не удалось скачать Vikunja ${VERSION}"
   echo "Посмотрите номер последней версии на https://dl.vikunja.io/vikunja/ и запустите:"
   echo "  VIKUNJA_VERSION=X.Y.Z bash deploy/install-vikunja.sh"
   exit 1
@@ -21,6 +26,13 @@ fi
 python3 -m zipfile -e "$TMP/vikunja.zip" "$TMP/x"
 BIN="$(find "$TMP/x" -maxdepth 2 -type f -name 'vikunja-*-linux-amd64' | head -n1)"
 [ -n "$BIN" ] || { echo "В архиве не найден бинарник"; exit 1; }
+# Проверка контрольной суммы из архива: файл скачался целиком и не подменён
+if [ -f "$BIN.sha256" ]; then
+  WANT="$(grep -oE '[0-9a-f]{64}' "$BIN.sha256" | head -n1)"
+  HAVE="$(sha256sum "$BIN" | cut -d' ' -f1)"
+  [ "$WANT" = "$HAVE" ] || { echo "Контрольная сумма не совпала"; exit 1; }
+  echo "==> Контрольная сумма совпала"
+fi
 
 echo "==> Пользователь и папки"
 id vikunja >/dev/null 2>&1 || useradd --system --home-dir /var/lib/vikunja --shell /usr/sbin/nologin vikunja

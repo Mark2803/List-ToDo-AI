@@ -8,20 +8,35 @@
 
 Секреты (токен Vikunja, секрет навыка) хранятся только на сервере, в `/etc/vikunja/config.yml` и `/etc/list-todo-ai/alice.env`.
 
-## Установка (всё от root по SSH)
+## Установка (по порядку, от root по SSH)
 
+**1. Vikunja и поддомен** (5–10 минут, сайт и другие инструменты не затрагиваются):
 ```bash
-git clone https://github.com/Mark2803/List-ToDo-AI.git /opt/list-todo-ai
-cd /opt/list-todo-ai
-bash deploy/install-vikunja.sh      # шаг 2: Vikunja как служба
-bash deploy/setup-domain.sh         # шаг 3: домен в Hestia + SSL
-# шаг 4: зарегистрироваться на https://todo.tea-master-team.ru, затем:
-bash deploy/close-registration.sh
-# создать API-токен: Настройки → API-токены (права на tasks и projects)
-bash deploy/install-alice.sh        # шаг 5: посредник Алисы, спросит токен и выдаст Webhook URL
+git clone https://github.com/Mark2803/List-ToDo-AI.git /opt/list-todo-ai && bash /opt/list-todo-ai/deploy/install.sh
+```
+В конце — «ГОТОВО: откройте https://todo.tea-master-team.ru».
+
+**2. В браузере:** открыть https://todo.tea-master-team.ru → «Создать аккаунт» (свой логин и пароль).
+
+**3. Закрыть регистрацию для всех остальных:**
+```bash
+bash /opt/list-todo-ai/deploy/close-registration.sh
 ```
 
-Обновление кода посредника: `bash /opt/list-todo-ai/deploy/update.sh`.
+**4. В браузере — ключ для Алисы:** аватар справа сверху → «Настройки» → «API-токены» → «Создать токен»:
+название `alice`, срок — «никогда» (или самый долгий), права — отметить всё в группах **tasks** и **projects**. Скопировать токен (начинается с `tk_`).
+
+**5. Посредник для Алисы** (спросит токен — вставить правой кнопкой мыши, символы не видны, нажать Enter):
+```bash
+bash /opt/list-todo-ai/deploy/install-alice.sh
+```
+В конце — адрес «Webhook URL», он нужен на шаге 6.
+
+**6. Навык в Яндекс Диалогах** — раздел ниже.
+
+**7. Карточка в «Менеджменте»** — в репозитории TeaMarketV2 (ветка `рефакторинг`), выкладка сайта по его `CLAUDE.md`.
+
+Обновление кода посредника позже: `bash /opt/list-todo-ai/deploy/update.sh`.
 
 ## Навык в Яндекс Диалогах
 
