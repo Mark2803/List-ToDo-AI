@@ -1,0 +1,12 @@
+{
+  "name": "alice-bridge",
+  "version": "1.0.0",
+  "description": "Навык Алисы для списка задач Vikunja",
+  "main": "src/server.js",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

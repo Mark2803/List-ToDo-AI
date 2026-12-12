@@ -1,0 +1,169 @@
+'use strict';
+
+// Разбор фраз Алисы в команды для списка задач.
+// Даты считаются в «сдвинутом» времени: Date, чьи UTC-поля равны местному времени.
+
+const WEEKDAYS = {
+  'понедельник': 1, 'вторник': 2, 'среда': 3, 'среду': 3, 'четверг': 4,
+  'пятница': 5, 'пятницу': 5, 'суббота': 6, 'субботу': 6, 'воскресенье': 0,
+};
+const DATE_PREPOSITIONS = new Set(['на', 'в', 'во', 'к', 'до', 'с']);
+
+const INTENTS = [
+  { name: 'help', re: /^(помощь|справка|что ты умеешь|что умеешь|как пользоваться)/ },
+  { name: 'add', prefix: [['напомни', 'мне'], ['напомни'], ['добавь', 'задачу'], ['добавь'], ['создай', 'задачу'], ['создай'], ['запиши', 'задачу'], ['запиши'], ['новая', 'задача'], ['новую', 'задачу']] },
+  { name: 'done', prefix: [['отметь', 'задачу'], ['отметь'], ['выполнил', 'задачу'], ['выполнила', 'задачу'], ['выполнил'], ['выполнила'], ['сделал'], ['сделала'], ['закрой', 'задачу'], ['закрой'], ['заверши', 'задачу'], ['заверши'], ['готово']] },
+  { name: 'delete', prefix: [['удали', 'задачу'], ['удали']] },
+  { name: 'move', prefix: [['перенеси', 'задачу'], ['перенеси'], ['передвинь', 'задачу'], ['передвинь']] },
+  { name: 'list', re: /(что у меня|какие (у меня )?(задачи|дела|планы)|мои (задачи|дела)|список (задач|дел)|покажи (задачи|дела|список)|что (нужно|надо) сделать|что запланировано)/ },
+];
+const DONE_TRAILING = new Set(['выполненной', 'выполненным', 'сделанной', 'как', 'готовой']);
+
+function tokenize(text) {
+  return String(text || '').toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i).filter(Boolean);
+}
+
+function startsWith(tokens, prefix) {
+  return prefix.every((w, i) => tokens[i] === w);
+}
+
+// Возвращает { intent, tokens (без командных слов), consumed (сколько слов съела команда) }
+function detectIntent(tokens) {
+  const text = tokens.join(' ');
+  for (const it of INTENTS) {
+    if (it.re && it.re.test(text)) return { intent: it.name, consumed: 0 };
+    if (it.prefix) {
+      for (const p of it.prefix) if (startsWith(tokens, p)) return { intent: it.name, consumed: p.length };
+    }
+  }
+  return { intent: 'unknown', consumed: 0 };
+}
+
+function shiftedNow(offsetMinutes, nowMs = Date.now()) {
+  return new Date(nowMs + offsetMinutes * 60000);
+}
+
+// value — значение сущности YANDEX.DATETIME
+function resolveYandexDatetime(v, now) {
+  const d = new Date(now.getTime());
+  let hasDate = false;
+  let hasTime = false;
+  let absoluteDay = false;
+  if (v.year !== undefined) { hasDate = true; v.year_is_relative ? d.setUTCFullYear(d.getUTCFullYear() + v.year) : d.setUTCFullYear(v.year); }
+  if (v.month !== undefined) {
+    hasDate = true;
+    if (v.month_is_relative) d.setUTCMonth(d.getUTCMonth() + v.month);
+    else { d.setUTCDate(1); d.setUTCMonth(v.month - 1); }
+  }
+  if (v.day !== undefined) {
+    hasDate = true;
+    if (v.day_is_relative) d.setUTCDate(d.getUTCDate() + v.day);
+    else { d.setUTCDate(v.day); absoluteDay = true; }
+  }
+  if (v.hour !== undefined) {
+    hasTime = true;
+    if (v.hour_is_relative) d.setUTCHours(d.getUTCHours() + v.hour);
+    else d.setUTCHours(v.hour, v.minute !== undefined && !v.minute_is_relative ? v.minute : 0, 0, 0);
+  }
+  if (v.minute !== undefined && (v.minute_is_relative || v.hour === undefined)) {
+    hasTime = true;
+    if (v.minute_is_relative) d.setUTCMinutes(d.getUTCMinutes() + v.minute);
+    else d.setUTCMinutes(v.minute, 0, 0);
+  }
+  if (!hasTime) d.setUTCHours(0, 0, 0, 0);
+  // «15 числа» без месяца, уже прошло -> следующий месяц; «в 9 утра» без даты, уже прошло -> завтра
+  if (absoluteDay && v.month === undefined && d < startOfDay(now)) d.setUTCMonth(d.getUTCMonth() + 1);
+  if (!hasDate && hasTime && v.hour !== undefined && !v.hour_is_relative && d <= now) d.setUTCDate(d.getUTCDate() + 1);
+  if (v.month !== undefined && !v.month_is_relative && v.year === undefined && d < startOfDay(now)) d.setUTCFullYear(d.getUTCFullYear() + 1);
+  return { date: d, hasTime };
+}
+
+function startOfDay(d) {
+  const x = new Date(d.getTime());
+  x.setUTCHours(0, 0, 0, 0);
+  return x;
+}
+
+function nextWeekday(now, wd) {
+  const d = startOfDay(now);
+  let diff = (wd - d.getUTCDay() + 7) % 7;
+  if (diff === 0) diff = 7;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d;
+}
+
+// Ищет дату во фразе. Возвращает { when: {date, hasTime} | null, rest: tokens без даты }
+function extractDate(tokens, entities, now) {
+  const drop = new Set();
+  let when = null;
+  for (const e of entities || []) {
+    if (e.type !== 'YANDEX.DATETIME' || !e.tokens) continue;
+    when = resolveYandexDatetime(e.value || {}, now);
+    for (let i = e.tokens.start; i < e.tokens.end; i++) drop.add(i);
+    const before = e.tokens.start - 1;
+    if (before >= 0 && DATE_PREPOSITIONS.has(tokens[before])) drop.add(before);
+    break;
+  }
+  if (!when) {
+    for (let i = 0; i < tokens.length; i++) {
+      const wd = WEEKDAYS[tokens[i]];
+      if (wd === undefined) continue;
+      when = { date: nextWeekday(now, wd), hasTime: false };
+      drop.add(i);
+      if (i > 0 && DATE_PREPOSITIONS.has(tokens[i - 1])) drop.add(i - 1);
+      break;
+    }
+  }
+  return { when, dropped: drop };
+}
+
+// Главная функция: из запроса Алисы делает команду.
+function parseRequest(request, offsetMinutes, nowMs) {
+  const now = shiftedNow(offsetMinutes, nowMs);
+  const tokens = (request.nlu && request.nlu.tokens && request.nlu.tokens.length)
+    ? request.nlu.tokens.map((t) => t.toLowerCase().replace(/ё/g, 'е'))
+    : tokenize(request.command || request.original_utterance);
+  const { intent, consumed } = detectIntent(tokens);
+  const { when, dropped } = extractDate(tokens, request.nlu && request.nlu.entities, now);
+
+  let words = tokens.filter((_, i) => i >= consumed && !dropped.has(i));
+  if (intent === 'done') {
+    while (words.length && DONE_TRAILING.has(words[words.length - 1])) words.pop();
+  }
+  if (intent === 'add' && words[0] === 'что') words = words.slice(1); // «напомни что надо...»
+  return { intent, title: words.join(' '), when, now, raw: tokens.join(' ') };
+}
+
+// Перевод сдвинутого времени обратно в настоящий UTC
+function toUtcIso(shifted, offsetMinutes) {
+  return new Date(shifted.getTime() - offsetMinutes * 60000).toISOString().replace('.000Z', 'Z');
+}
+
+function capitalize(s) {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+const STEM = (w) => w.slice(0, Math.max(3, Math.min(5, w.length - 1)));
+
+// Похожесть названия задачи на сказанное: доля совпавших основ слов
+function similarity(query, title) {
+  const q = tokenize(query).filter((w) => w.length > 2).map(STEM);
+  const t = new Set(tokenize(title).filter((w) => w.length > 2).map(STEM));
+  if (!q.length || !t.size) return 0;
+  return q.filter((w) => t.has(w)).length / q.length;
+}
+
+function findTask(query, tasks) {
+  let best = null;
+  let bestScore = 0;
+  for (const task of tasks) {
+    const s = similarity(query, task.title);
+    if (s > bestScore) { best = task; bestScore = s; }
+  }
+  return bestScore >= 0.5 ? best : null;
+}
+
+module.exports = {
+  tokenize, detectIntent, resolveYandexDatetime, extractDate, parseRequest,
+  toUtcIso, shiftedNow, startOfDay, capitalize, similarity, findTask,
+};
