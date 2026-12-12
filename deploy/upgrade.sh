@@ -22,7 +22,8 @@ if [ -n "$PID" ]; then
 fi
 
 echo; echo "=== 3/5 Напоминания в Telegram ==="
-bash "$HERE/setup-telegram.sh" || echo "(напоминания в Telegram не настроены — остальное работает)"
+if grep -q '^TELEGRAM_CHAT_ID=.' "$ENV_FILE"; then echo "Уже настроены (сменить чат: TG_CHAT=номер bash deploy/setup-telegram.sh)"
+else bash "$HERE/setup-telegram.sh" || echo "(напоминания в Telegram не настроены — остальное работает)"; fi
 
 echo; echo "=== 4/5 Посредник Алисы ==="
 bash "$HERE/install-alice.sh" | grep -v 'alice/' || true
