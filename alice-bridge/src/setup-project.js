@@ -10,6 +10,7 @@ const { Vikunja } = require('./vikunja');
 
 const TITLE = process.env.PROJECT_TITLE || 'Чайный мастер';
 const INBOX = new Set(['inbox', 'входящие']);
+const NO_RIGHTS = 'У ключа tk_… не хватает прав: в Vikunja → Настройки → API-токены создайте новый ключ со всеми правами и запустите bash deploy/set-token.sh.';
 
 async function setupProject(api, log = console) {
   const projects = (await api.call('GET', '/projects')) || [];
@@ -44,6 +45,31 @@ async function setupProject(api, log = console) {
     }
   }
   log.log(`Перенесено задач из «Входящих»: ${moved}`);
+
+  // 4) Готовые фильтры в меню слева: сортировка по важности, потом по сроку
+  const FILTERS = [
+    ['Срочные', 'done = false && priority >= 4'],
+    ['Важные', 'done = false && priority >= 3'],
+    ['Просроченные', 'done = false && due_date < now'],
+    ['На неделю', 'done = false && due_date < now+7d'],
+  ];
+  for (const [title, filter] of FILTERS) {
+    if (projects.some((p) => p.id < 0 && String(p.title).trim() === title)) { log.log(`Фильтр «${title}» уже есть`); continue; }
+    try {
+      await api.createFilter(title, filter);
+      log.log(`Создан фильтр «${title}»`);
+    } catch (err) {
+      log.log(`Фильтр «${title}» создать не удалось (${err.status || err.message}). ${err.status === 401 || err.status === 403 ? NO_RIGHTS : ''}`);
+    }
+  }
+
+  // 5) Проверка, что у ключа посредника есть права на метки и подзадачи (нужны секретарю)
+  try {
+    await api.labels();
+    log.log('Метки: доступ есть');
+  } catch (err) {
+    log.log(`Метки недоступны (${err.status || err.message}). ${NO_RIGHTS}`);
+  }
   return project.id;
 }
 

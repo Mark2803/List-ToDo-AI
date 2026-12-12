@@ -39,6 +39,9 @@ function startsWith(tokens, prefix) {
 // Возвращает { intent, tokens (без командных слов), consumed (сколько слов съела команда) }
 function detectIntent(tokens) {
   const text = tokens.join(' ');
+  if (tokens.some((t) => t.startsWith('подзадач'))) {
+    return { intent: /^(какие|прочитай|прочти|покажи|назови|что|перечисли)(\s|$)/.test(text) ? 'subtasksRead' : 'subtasks', consumed: 0 };
+  }
   for (const it of INTENTS) {
     if (it.re && it.re.test(text)) return { intent: it.name, consumed: 0 };
     if (it.prefix) {
@@ -213,6 +216,9 @@ function parseRequest(request, offsetMinutes, nowMs) {
     ? request.nlu.tokens.map((t) => t.toLowerCase().replace(/ё/g, 'е'))
     : tokenize(request.command || request.original_utterance);
   const { intent, consumed } = detectIntent(tokens);
+  if (intent === 'subtasks' || intent === 'subtasksRead') {
+    return { intent, title: '', when: null, durationDays: null, now, raw: tokens.join(' ') };
+  }
   if (intent === 'noteAdd' || intent === 'noteRead') {
     // В тексте заметки даты не разбираем: «позвонить завтра в 10» — это сам текст
     let words = tokens.slice(consumed);
@@ -276,8 +282,76 @@ function splitTaskAndNote(words, tasks) {
   return { task: best.task, note: words.slice(best.k).join(' ') };
 }
 
+// ---------- Подзадачи ----------
+// «задачу купить пельмени нужно разделить на две подзадачи сходить в магазин и купить сметану»
+// «добавь подзадачи к задаче купить пельмени: сходить в магазин, купить сметану»
+// «добавь подзадачу купить сметану к задаче купить пельмени»
+const SUB_FILLER = new Set(['добавь', 'добавить', 'создай', 'создать', 'сделай', 'разбей', 'разбить', 'раздели', 'разделить',
+  'подели', 'поделить', 'нужно', 'надо', 'хочу', 'давай', 'задачу', 'задача', 'задаче', 'задачи', 'на', 'в', 'к', 'ко', 'для', 'у',
+  'две', 'два', 'три', 'четыре', 'пять', 'несколько', 'следующие', 'такие', 'мне', 'пожалуйста', 'это', 'по', 'еще', 'и',
+  'какие', 'прочитай', 'прочти', 'покажи', 'назови', 'что', 'перечисли', 'есть']);
+const LINK_RE = /(?:^|\s)(?:к|ко|для|в|у)\s+задач[а-я]*\s+/;
+
+function meaningful(text) {
+  return tokenize(text).filter((w) => !SUB_FILLER.has(w) && !/^\d+$/.test(w));
+}
+
+// Слова строки с их концом в тексте — чтобы отрезать от исходного текста ровно k слов (запятые сохраняются)
+function cutWords(text, k) {
+  const re = /[a-zа-я0-9]+/gi;
+  let m; let n = 0;
+  while ((m = re.exec(text))) { if (++n === k) return text.slice(m.index + m[0].length); }
+  return '';
+}
+
+function splitItems(text) {
+  return String(text || '')
+    .replace(/^[\s:,.;—-]+/, '')
+    .split(/\s*(?:[,;.]|\s—\s|\s-\s|\s+и\s+|\s+а также\s+|\s+потом\s+|\s+затем\s+)\s*/)
+    .map((x) => x.trim().replace(/^(и|это|а)\s+/, ''))
+    .filter((x) => tokenize(x).length)
+    .slice(0, 10);
+}
+
+// Возвращает { parent, query, items } (parent — найденная открытая задача или null)
+function parseSubtasks(text, tasks, { readOnly = false } = {}) {
+  const t = String(text || '').toLowerCase().replace(/ё/g, 'е');
+  const m = t.match(/подзадач[а-я]*/);
+  if (!m) return { parent: null, query: '', items: [] };
+  const before = t.slice(0, m.index);
+  const after = t.slice(m.index + m[0].length);
+  const head = meaningful(before);
+  if (head.length) {
+    // Задача названа до слова «подзадачи»
+    const query = head.join(' ');
+    return { parent: findTask(query, tasks), query, items: readOnly ? [] : splitItems(after) };
+  }
+  const link = after.match(LINK_RE);
+  if (!link) {
+    return { parent: null, query: '', items: readOnly ? [] : splitItems(after) };
+  }
+  const itemsFirst = meaningful(after.slice(0, link.index));
+  const rest = after.slice(link.index + link[0].length);
+  if (itemsFirst.length && !readOnly) {
+    // «подзадачу купить сметану к задаче купить пельмени»
+    const query = meaningful(rest).join(' ');
+    return { parent: findTask(query, tasks), query, items: splitItems(after.slice(0, link.index)) };
+  }
+  const colon = rest.indexOf(':');
+  if (colon >= 0) {
+    const query = meaningful(rest.slice(0, colon)).join(' ');
+    return { parent: findTask(query, tasks), query, items: readOnly ? [] : splitItems(rest.slice(colon + 1)) };
+  }
+  const words = tokenize(rest);
+  if (readOnly) { const query = meaningful(rest).join(' '); return { parent: findTask(query, tasks), query, items: [] }; }
+  const hit = splitTaskAndNote(words, tasks);
+  if (!hit) return { parent: null, query: words.join(' '), items: [] };
+  const k = words.length - tokenize(hit.note).length;
+  return { parent: hit.task, query: words.slice(0, k).join(' '), items: splitItems(cutWords(rest, k)) };
+}
+
 module.exports = {
-  splitTaskAndNote,
+  splitTaskAndNote, parseSubtasks, splitItems,
   tokenize, detectIntent, resolveYandexDatetime, extractDate, parseRequest,
   toUtcIso, shiftedNow, startOfDay, capitalize, similarity, findTask,
 };

@@ -14,16 +14,14 @@
   var KEY_OPEN = 'tm-assistant-open';
 
   var EXAMPLES = [
-    ['Добавить', 'добавь задачу купить улун на завтра'],
-    ['Напомнить', 'напомни позвонить поставщику в пятницу в 11'],
-    ['На несколько дней', 'добавь задачу инвентаризация с понедельника на 3 дня'],
-    ['Что сегодня', 'что у меня сегодня'],
-    ['Что завтра', 'что у меня завтра'],
-    ['Выполнено', 'выполнил купить улун'],
-    ['Перенести', 'перенеси инвентаризация на 20 декабря'],
-    ['Удалить', 'удали задачу купить улун'],
-    ['Заметка', 'добавь заметку к задаче купить улун: взять 500 грамм'],
-    ['Прочитать заметки', 'прочитай заметки к задаче купить улун'],
+    ['Добавить', 'завтра в 11 срочно позвонить поставщику улуна'],
+    ['Разбить на шаги', 'разбей задачу инвентаризация на подзадачи'],
+    ['Что сегодня', 'что у меня сегодня, начни со срочного'],
+    ['Выполнено', 'купил пельмени, отметь'],
+    ['Перенести', 'перенеси звонок поставщику на пятницу'],
+    ['Важность и тип', 'сделай заказ упаковки важным, метка закупка'],
+    ['Заметка', 'к задаче заказ упаковки допиши: коробки 20 на 30'],
+    ['Напомнить', 'напомни в понедельник в 9 оплатить аренду'],
   ];
 
   var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -73,7 +71,7 @@
   title.appendChild(el('span', 'tma-fab-icon'));
   var tt = el('div');
   tt.appendChild(el('strong', '', 'Помощник задач'));
-  tt.appendChild(el('small', '', 'понимает те же команды, что Алиса'));
+  tt.appendChild(el('small', '', 'секретарь на нейросети Яндекса'));
   title.appendChild(tt);
   var voiceBtn = el('button', 'tma-icon-btn', '');
   voiceBtn.type = 'button';
@@ -146,7 +144,7 @@
     var ol = el('ol');
     ['Нажмите 🎤 и скажите команду (или напишите её в поле внизу).',
       'Распознанный текст появится в поле — поправьте, если что-то не так.',
-      'Нажмите «Отправить» или Enter. Ответ появится в диалоге (и прозвучит, если включён 🔊).',
+      'Нажмите «Отправить» или Enter. Секретарь ответит голосом (выключить — 🔊 вверху) и текстом в диалоге.',
     ].forEach(function (t) { ol.appendChild(el('li', '', t)); });
     helpView.appendChild(ol);
     helpView.appendChild(el('h4', '', 'Примеры — нажмите, чтобы вставить в поле'));
@@ -161,15 +159,14 @@
       list.appendChild(li);
     });
     helpView.appendChild(list);
-    helpView.appendChild(el('h4', '', 'Заметки к задаче'));
-    helpView.appendChild(el('p', '', 'Заметка записывается в описание задачи (его видно, если открыть задачу). '
-      + 'Скажите «добавь заметку к задаче …» — если не назвали текст, помощник переспросит «Что записать?». '
-      + 'Читать: «прочитай заметки к задаче …».'));
-    helpView.appendChild(el('h4', '', 'А как же Алиса?'));
-    helpView.appendChild(el('p', '', 'Саму Алису встроить в сайт нельзя — Яндекс этого не разрешает. Это окно — помощник, '
-      + 'который понимает те же самые фразы и меняет тот же список. На колонке или в телефоне скажите: '
-      + '«Алиса, запусти навык …» (название навыка, которое вы задали в Яндекс Диалогах), а потом команду. '
-      + 'Всё, что вы говорили Алисе, видно во вкладке «История».'));
+    helpView.appendChild(el('h4', '', 'Говорите как обычно'));
+    helpView.appendChild(el('p', '', 'Фразы разбирает нейросеть Яндекса (Alice AI): можно говорить своими словами и сразу о нескольких делах. '
+      + 'Она создаёт и переносит задачи, отмечает выполненные, ставит важность (цвет полосы на Ганте: срочно — красный, '
+      + 'важно — оранжевый, средне — жёлтый), метки-типы, заметки и подзадачи, напоминания (приходят в Telegram и звучат здесь). '
+      + 'Удаляет только после вашего «да».'));
+    helpView.appendChild(el('h4', '', 'С колонки или телефона'));
+    helpView.appendChild(el('p', '', 'Скажите «Алиса, запусти навык …» (название, которое вы задали в Яндекс Диалогах), а потом своими словами, что сделать. '
+      + 'Работает тот же секретарь. Всё сказанное видно во вкладке «История».'));
     helpView.appendChild(el('p', 'tma-muted', Recognition
       ? 'Голосовой ввод работает в этом браузере. При первом нажатии 🎤 браузер спросит разрешение на микрофон.'
       : 'Этот браузер не умеет распознавать речь — пишите текстом или откройте сайт в Chrome, Edge или Яндекс Браузере.'));
@@ -222,8 +219,11 @@
     status.className = 'tma-status' + (kind ? ' is-' + kind : '');
   }
 
-  function speak(text) {
-    if (!voiceOn() || !window.speechSynthesis) return;
+  // Ответы голосом: сначала голос Яндекса (SpeechKit через наш сервер), если недоступен — голос браузера
+  var audio = null;
+  var yandexVoice = true;
+  function browserSpeak(text) {
+    if (!window.speechSynthesis) return;
     try {
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
@@ -231,11 +231,33 @@
       window.speechSynthesis.speak(u);
     } catch (e) { /* не страшно */ }
   }
+  function stopSpeaking() {
+    if (audio) { try { audio.pause(); } catch (e) { /* */ } audio = null; }
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  }
+  function speak(text) {
+    if (!voiceOn() || !text) return;
+    stopSpeaking();
+    if (!yandexVoice || !token()) { browserSpeak(text); return; }
+    fetch('/alice/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
+      body: JSON.stringify({ text: String(text).slice(0, 900) }),
+    }).then(function (res) {
+      if (res.status === 503) yandexVoice = false; // ключ без права на голос — дальше голосом браузера
+      if (!res.ok) throw new Error('tts');
+      return res.blob();
+    }).then(function (blob) {
+      audio = new Audio(URL.createObjectURL(blob));
+      return audio.play();
+    }).catch(function () { browserSpeak(text); });
+  }
 
   var busy = false;
   function send(text) {
     text = String(text || '').trim();
     if (!text || busy) return;
+    if (wantListen) stopListening(' '); // отправили — микрофон выключаем, чтобы новый текст не смешался
     if (!token()) {
       push({ who: 'bot', text: 'Сначала войдите в список задач — помощник работает только для вас.', login: true });
       return;
@@ -244,7 +266,7 @@
     sendBtn.disabled = true;
     push({ who: 'me', text: text });
     input.value = '';
-    setStatus('Думаю…');
+    setStatus('Секретарь думает…');
     fetch('/alice/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
@@ -280,46 +302,73 @@
   });
 
   // ---------- микрофон ----------
+  // Браузер сам останавливает распознавание после короткой паузы. Поэтому, пока вы не нажали 🎤 ещё раз,
+  // мы запускаем его заново и дописываем текст. Ничего не отправляется само.
   var rec = null;
-  var listening = false;
-  var baseText = '';
+  var wantListen = false;   // вы включили микрофон и не выключали
+  var finalText = '';       // уже распознанное (окончательно)
+  var fatal = false;        // запрет микрофона — не перезапускать
+
+  function stopListening(note) {
+    wantListen = false;
+    micBtn.classList.remove('is-on');
+    if (rec) { try { rec.stop(); } catch (e) { /* уже остановлен */ } }
+    if (note) setStatus(note);
+    else if (input.value.trim()) setStatus('Проверьте текст и нажмите «Отправить» (или Enter).');
+    else setStatus('');
+    input.focus();
+  }
+
+  function startRec() {
+    rec = new Recognition();
+    rec.lang = 'ru-RU';
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.onresult = function (ev) {
+      var interim = '';
+      for (var i = ev.resultIndex; i < ev.results.length; i++) {
+        var t = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) finalText = (finalText + ' ' + t).replace(/\s+/g, ' ').trim();
+        else interim += t;
+      }
+      input.value = (finalText + ' ' + interim).replace(/\s+/g, ' ').trim();
+    };
+    rec.onerror = function (ev) {
+      if (ev.error === 'no-speech' || ev.error === 'aborted') return; // пауза — просто слушаем дальше
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        fatal = true;
+        stopListening('Браузер не дал доступ к микрофону. Разрешите его (значок слева от адреса сайта).');
+        status.classList.add('is-error');
+        return;
+      }
+      if (ev.error === 'network') { fatal = true; stopListening('Распознавание речи недоступно: нет связи с сервисом браузера.'); return; }
+      setStatus('Помеха при распознавании (' + ev.error + '), слушаю дальше…', 'live');
+    };
+    rec.onend = function () {
+      if (wantListen && !fatal) {
+        try { startRec(); return; } catch (e) { /* не вышло — выключаем */ }
+      }
+      if (wantListen) stopListening();
+    };
+    rec.start();
+  }
+
   if (!Recognition) {
     micBtn.disabled = true;
     micBtn.title = 'Голосовой ввод работает в Chrome, Edge и Яндекс Браузере';
   } else {
-    micBtn.title = 'Сказать команду (текст можно будет поправить)';
+    micBtn.title = 'Включить микрофон (текст можно будет поправить). Нажмите ещё раз, чтобы выключить';
     micBtn.addEventListener('click', function () {
-      if (listening) { rec.stop(); return; }
-      rec = new Recognition();
-      rec.lang = 'ru-RU';
-      rec.interimResults = true;
-      rec.continuous = false;
-      baseText = input.value.trim() ? input.value.trim() + ' ' : '';
-      rec.onresult = function (ev) {
-        var text = '';
-        for (var i = 0; i < ev.results.length; i++) text += ev.results[i][0].transcript;
-        input.value = baseText + text;
-      };
-      rec.onerror = function (ev) {
-        var msg = ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
-          ? 'Браузер не дал доступ к микрофону. Разрешите его (значок слева от адреса сайта).'
-          : ev.error === 'no-speech' ? 'Ничего не услышала. Нажмите 🎤 и говорите.' : 'Не получилось распознать: ' + ev.error;
-        setStatus(msg, 'error');
-      };
-      rec.onend = function () {
-        listening = false;
-        micBtn.classList.remove('is-on');
-        if (input.value.trim()) {
-          setStatus('Проверьте текст и нажмите «Отправить» (или Enter).');
-          input.focus();
-        } else if (!status.classList.contains('is-error')) setStatus('');
-      };
+      if (wantListen) { stopListening(); return; }
+      fatal = false;
+      finalText = input.value.trim();
       try {
-        rec.start();
-        listening = true;
+        wantListen = true;
+        startRec();
         micBtn.classList.add('is-on');
-        setStatus('Слушаю… Говорите. Нажмите 🎤 ещё раз, чтобы остановить.', 'live');
+        setStatus('Слушаю… Говорите, паузы не страшны. Закончили — нажмите 🎤 ещё раз.', 'live');
       } catch (e) {
+        wantListen = false;
         setStatus('Микрофон сейчас недоступен.', 'error');
       }
     });
@@ -327,7 +376,7 @@
 
   // ---------- озвучка ответов ----------
   function voiceOn() {
-    try { return localStorage.getItem(KEY_VOICE) === '1'; } catch (e) { return false; }
+    try { return localStorage.getItem(KEY_VOICE) !== '0'; } catch (e) { return true; } // по умолчанию включено
   }
   function renderVoice() {
     voiceBtn.textContent = voiceOn() ? '🔊' : '🔇';
@@ -335,10 +384,29 @@
   }
   voiceBtn.addEventListener('click', function () {
     try { localStorage.setItem(KEY_VOICE, voiceOn() ? '0' : '1'); } catch (e) { /* ничего */ }
-    if (!voiceOn() && window.speechSynthesis) window.speechSynthesis.cancel();
+    if (!voiceOn()) stopSpeaking();
     renderVoice();
   });
-  if (!window.speechSynthesis) voiceBtn.hidden = true;
+
+
+  // ---------- напоминания голосом ----------
+  // Раз в минуту спрашиваем сервер, не пришло ли напоминание; если да — пишем в диалог и говорим вслух
+  var noticeSince = Date.now();
+  function checkNotices() {
+    if (!token() || document.hidden) return;
+    fetch('/alice/notices?since=' + noticeSince, { headers: { Authorization: 'Bearer ' + token() }, cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        noticeSince = d.now || Date.now();
+        (d.items || []).forEach(function (it) {
+          var text = 'Напоминание: ' + it.title;
+          push({ who: 'bot', text: '⏰ ' + text });
+          speak(text);
+          if (panel.hidden) fab.classList.add('has-notice');
+        });
+      }).catch(function () { /* нет связи — попробуем позже */ });
+  }
 
   // ---------- история ----------
   var histLoaded = false;
@@ -405,7 +473,7 @@
     panel.hidden = !open;
     fab.hidden = open;
     save(KEY_OPEN, open);
-    if (open) { renderChat(); input.focus(); }
+    if (open) { fab.classList.remove('has-notice'); renderChat(); input.focus(); }
   }
   fab.addEventListener('click', function () { setOpen(true); });
   closeBtn.addEventListener('click', function () { setOpen(false); });
@@ -428,6 +496,7 @@
     if (load(KEY_OPEN, false)) setOpen(true);
     updateVisibility();
     setInterval(updateVisibility, 1500); // вход/выход и переходы внутри сайта
+    setInterval(checkNotices, 60000);
   }
 
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);

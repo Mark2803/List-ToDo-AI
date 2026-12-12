@@ -21,6 +21,12 @@ class FakeApi {
   async createTask(pid, t) { const x = { id: this.nextId++, project_id: pid, done: false, ...t }; this.tasks.push(x); return x; }
   async updateTask(id, ch) { const t = this.tasks.find((x) => x.id === id); Object.assign(t, ch); return t; }
   async deleteTask(id) { this.tasks = this.tasks.filter((x) => x.id !== id); }
+  async addSubtask(parentId, childId) {
+    const p = this.tasks.find((x) => x.id === parentId);
+    const c = this.tasks.find((x) => x.id === childId);
+    p.related_tasks = p.related_tasks || { subtask: [] };
+    p.related_tasks.subtask.push({ id: c.id, title: c.title, done: c.done });
+  }
 }
 
 async function say(api, text, entities, state) {
@@ -274,4 +280,134 @@ test('заметки к задаче: добавить голосом и с са
   out = await say(api, 'добавь заметку к задаче полить кактус');
   assert.match(out.text, /Не нашла/);
   assert.strictEqual((await say(api, 'добавь задачу купить мёд')).changed, true); // обычное «добавь» не сломалось
+});
+
+test('подзадачи: разные формулировки, переспрос и чтение', async () => {
+  const api = new FakeApi();
+  await api.createTask(1, { title: 'Купить пельмени', start_date: '2026-12-12T21:00:00Z', end_date: '2026-12-13T20:59:00Z' });
+  let out = await say(api, 'задачу купить пельмени нужно разделить на две подзадачи сходить в магазин и купить сметану');
+  assert.strictEqual(out.text, 'Добавила к «Купить пельмени» подзадачи: «Сходить в магазин», «Купить сметану».');
+  assert.strictEqual(out.changed, true);
+  assert.deepStrictEqual(api.tasks[0].related_tasks.subtask.map((x) => x.title), ['Сходить в магазин', 'Купить сметану']);
+  assert.strictEqual(api.tasks[1].start_date, '2026-12-12T21:00:00Z'); // подзадача видна на Ганте там же
+
+  out = await say(api, 'добавь подзадачу взять соус к задаче купить пельмени');
+  assert.match(out.text, /подзадачу: «Взять соус»/);
+
+  out = await say(api, 'добавь подзадачи к задаче купить пельмени');
+  assert.match(out.text, /Какие подзадачи/);
+  out = await say(api, 'вскипятить воду, посолить', [], out.state);
+  assert.match(out.text, /«Вскипятить воду», «Посолить»/);
+
+  out = await say(api, 'какие подзадачи у задачи купить пельмени');
+  assert.match(out.text, /^Подзадачи «Купить пельмени»:\n1\. Сходить в магазин/);
+  assert.match((await say(api, 'раздели задачу полить кактус на подзадачи налить воду')).text, /Не нашла/);
+});
+
+test('секретарь на нейросети: действия из JSON, удаление после «да», вопросы, запасной путь', async () => {
+  const api = new FakeApi();
+  api.labelsList = [{ id: 7, title: 'Закупка', hex_color: '2f80ed' }];
+  api.labels = async function () { return this.labelsList; };
+  api.createLabel = async function (title, hex) { const l = { id: 100 + this.labelsList.length, title, hex_color: hex }; return l; };
+  api.addLabel = async function (taskId, labelId) { const t = this.tasks.find((x) => x.id === taskId); (t.labels = t.labels || []).push({ id: labelId }); };
+  await api.createTask(1, { title: 'Купить пельмени' });
+  let prompt = '';
+  let answer = {};
+  const llm = { async ask(messages) { prompt = messages[0].content; return '```json\n' + JSON.stringify(answer) + '\n```'; } };
+  const realNow = Date.now; Date.now = () => NOW;
+  const body = (t, st) => ({ request: req(t), state: { session: st || {} }, session: { new: false } });
+  const ctx = { api, offset: OFFSET, llm };
+  try {
+    answer = { actions: [
+      { type: 'done', id: 1 },
+      { type: 'create', title: 'заказать улун у поставщика', date: '2026-12-15', time: '11:00', priority: 4, labels: ['закупка', 'Склад'], subtasks: ['Написать поставщику', 'Оплатить счёт'] },
+    ], reply: 'Пельмени отметила. Заказ улуна поставила на вторник в 11, срочно.' };
+    let out = await handle(body('пельмени купил, а во вторник в 11 срочно закажи улун, надо написать поставщику и оплатить'), ctx);
+    assert.strictEqual(out.text, 'Пельмени отметила. Заказ улуна поставила на вторник в 11, срочно.');
+    assert.strictEqual(out.changed, true);
+    assert.match(prompt, /id=1, «Купить пельмени»/);
+    assert.match(prompt, /Существующие метки: Закупка/);
+    assert.strictEqual(api.tasks[0].done, true);
+    const t = api.tasks[1];
+    assert.strictEqual(t.title, 'Заказать улун у поставщика');
+    assert.strictEqual(t.start_date, '2026-12-15T08:00:00Z'); // 11:00 МСК
+    assert.strictEqual(t.priority, 4);
+    assert.strictEqual(t.hex_color, 'eb5757'); // срочно — красная полоса на Ганте
+    assert.deepStrictEqual(t.labels.map((l) => l.id), [7, 101]);
+    assert.deepStrictEqual(t.related_tasks.subtask.map((x) => x.title), ['Написать поставщику', 'Оплатить счёт']);
+
+    answer = { actions: [{ type: 'delete', id: 2 }], reply: '' };
+    out = await handle(body('удали заказ улуна'), ctx);
+    assert.match(out.text, /^Удалить «Заказать улун у поставщика»\?/);
+    assert.strictEqual(api.tasks.length, 4); // ещё не удалено
+    out = await handle(body('да', out.state), ctx);
+    assert.match(out.text, /^Удалила/);
+    assert.strictEqual(api.tasks.some((x) => x.id === 2), false);
+
+    answer = { actions: [], reply: 'На завтра задач нет.' };
+    out = await handle(body('что у меня завтра'), ctx);
+    assert.strictEqual(out.text, 'На завтра задач нет.');
+    assert.strictEqual(out.changed, false);
+
+    answer = { actions: [{ type: 'done', id: 999 }], reply: 'Готово.' };
+    assert.match((await handle(body('сделал что-то'), ctx)).text, /Не всё получилось: не нашла одну из задач/);
+
+    // Нейросеть недоступна — обычный разбор
+    const down = { api, offset: OFFSET, llm: { async ask() { return null; } } };
+    assert.match((await handle(body('добавь задачу полить цветы на завтра'), down)).text, /^Добавила «Полить цветы» на завтра/);
+  } finally { Date.now = realNow; }
+});
+
+test('цвет по важности: ставится сам, ручной цвет не трогаем', async () => {
+  const { syncPriorityColors } = require('../src/agent');
+  const api = new FakeApi();
+  await api.createTask(1, { title: 'a', priority: 3, hex_color: '' });
+  await api.createTask(1, { title: 'b', priority: 4, hex_color: 'ff00ff' });
+  await api.createTask(1, { title: 'c', priority: 0, hex_color: 'eb5757' });
+  await api.createTask(1, { title: 'd', priority: 0, hex_color: '' });
+  assert.strictEqual(await syncPriorityColors(api, await api.openTasks()), 2);
+  assert.deepStrictEqual(api.tasks.map((t) => t.hex_color), ['f2994a', 'ff00ff', '', '']);
+});
+
+test('нейросеть: запрос к Yandex AI Studio', async () => {
+  const { createLlm, extractJson } = require('../src/llm');
+  assert.strictEqual(createLlm({}), null);
+  assert.deepStrictEqual(extractJson('```json\n{"reply":"ок"}\n```'), { reply: 'ок' });
+  assert.strictEqual(extractJson('не json'), null);
+  let seen;
+  const fetchImpl = async (url, opt) => { seen = { url, opt, body: JSON.parse(opt.body) };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '{"reply":"ок"}' } }] }) }; };
+  const llm = createLlm({ apiKey: 'KEY', folderId: 'b1gfolder', fetchImpl });
+  assert.strictEqual(await llm.ask([{ role: 'user', content: 'привет' }]), '{"reply":"ок"}');
+  assert.strictEqual(seen.url, 'https://ai.api.cloud.yandex.net/v1/chat/completions');
+  assert.strictEqual(seen.opt.headers.Authorization, 'Api-Key KEY');
+  assert.strictEqual(seen.opt.headers['OpenAI-Project'], 'b1gfolder');
+  assert.strictEqual(seen.body.model, 'gpt://b1gfolder/aliceai-llm-flash');
+  const slow = createLlm({ apiKey: 'K', folderId: 'F', log: { error() {} }, fetchImpl: (u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(Object.assign(new Error('a'), { name: 'AbortError' })))) });
+  assert.strictEqual(await slow.ask([], { timeoutMs: 50 }), null);
+});
+
+test('голос и напоминания для окна: только после входа', async () => {
+  const { createServer } = require('../src/server');
+  const tts = { async synth(t) { return t === 'ошибка' ? null : Buffer.from('MP3:' + t); } };
+  const srv = createServer({
+    api: new FakeApi(), cfg: { secret: 'abcdefabcdefabcdef', offset: 180 }, log: { error() {} }, tts,
+    notices: (since) => [{ at: since + 1, id: 5, title: 'Оплатить аренду' }],
+    verifyUser: async (t) => (t === 'good.jwt.token-1234567890' ? { id: 1 } : null),
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}/alice`;
+  const auth = { Authorization: 'Bearer good.jwt.token-1234567890', 'Content-Type': 'application/json' };
+  try {
+    assert.strictEqual((await fetch(`${base}/tts`, { method: 'POST', body: '{"text":"привет"}' })).status, 401);
+    const r = await fetch(`${base}/tts`, { method: 'POST', headers: auth, body: JSON.stringify({ text: 'привет' }) });
+    assert.strictEqual(r.headers.get('content-type'), 'audio/mpeg');
+    assert.strictEqual(await r.text(), 'MP3:привет');
+    assert.strictEqual((await fetch(`${base}/tts`, { method: 'POST', headers: auth, body: JSON.stringify({ text: 'ошибка' }) })).status, 503);
+    assert.strictEqual((await fetch(`${base}/notices?since=100`)).status, 401);
+    const n = await (await fetch(`${base}/notices?since=100`, { headers: auth })).json();
+    assert.deepStrictEqual(n.items, [{ at: 101, id: 5, title: 'Оплатить аренду' }]);
+  } finally {
+    srv.close();
+  }
 });

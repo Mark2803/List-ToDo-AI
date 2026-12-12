@@ -83,6 +83,28 @@ class Vikunja {
     return this.call('POST', `/tasks/${id}`, { ...current, ...changes });
   }
 
+  labels() {
+    return this.call('GET', '/labels?per_page=200');
+  }
+
+  createLabel(title, hexColor) {
+    return this.call('PUT', '/labels', { title, hex_color: hexColor });
+  }
+
+  addLabel(taskId, labelId) {
+    return this.call('PUT', `/tasks/${taskId}/labels`, { label_id: labelId });
+  }
+
+  // Сохранённый фильтр (виден в меню слева как отдельный «проект»)
+  createFilter(title, filter) {
+    return this.call('PUT', '/filters', { title, filters: { filter, filter_include_nulls: false, sort_by: ['priority', 'due_date'], order_by: ['desc', 'asc'] } });
+  }
+
+  // Связь «подзадача»: parentId — основная задача, childId — её подзадача
+  addSubtask(parentId, childId) {
+    return this.call('PUT', `/tasks/${parentId}/relations`, { other_task_id: childId, relation_kind: 'subtask' });
+  }
+
   deleteTask(id) {
     return this.call('DELETE', `/tasks/${id}`);
   }

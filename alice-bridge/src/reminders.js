@@ -43,6 +43,12 @@ function saveState(file, state) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
+// Недавние напоминания — окно помощника на сайте озвучивает их (GET /alice/notices)
+const recent = [];
+function recentReminders(sinceMs) {
+  return recent.filter((r) => r.at > sinceMs);
+}
+
 // Один проход. state = { since: мс, sent: { "задача:время": мс } }
 async function checkReminders({ api, send, state, nowMs = Date.now(), offset = 180, publicUrl = '', log = console }) {
   const tasks = await api.openTasks();
@@ -56,6 +62,8 @@ async function checkReminders({ api, send, state, nowMs = Date.now(), offset = 1
       try {
         await send(reminderText(task, { offset, publicUrl }));
         state.sent[key] = nowMs;
+        recent.push({ at: nowMs, id: task.id, title: task.title });
+        if (recent.length > 50) recent.shift();
         sent++;
       } catch (err) {
         log.error(`[reminders] задача ${task.id}: ${err.message}`);
@@ -97,4 +105,4 @@ function startReminders({ api, cfg, log = console }) {
   return timer;
 }
 
-module.exports = { telegramSender, reminderText, checkReminders, startReminders };
+module.exports = { telegramSender, reminderText, checkReminders, startReminders, recentReminders };

@@ -1,6 +1,7 @@
 'use strict';
 
 const P = require('./parse');
+const { runAgent } = require('./agent');
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const WD = ['в воскресенье', 'в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу'];
@@ -9,7 +10,8 @@ const YES = new Set(['да', 'удали', 'удаляй', 'подтвержда
 const HELP = 'Я веду ваш список задач. Скажите, например: «добавь задачу купить молоко на завтра», '
   + '«напомни позвонить маме в пятницу в 18:00», «что у меня сегодня», «выполнил купить молоко», '
   + '«перенеси отчёт на понедельник», «удали задачу отчёт». Заметки: «добавь заметку к задаче купить чай: взять улун» '
-  + 'и «прочитай заметки к задаче купить чай».';
+  + 'и «прочитай заметки к задаче купить чай». '
+  + 'Подзадачи: «задачу купить пельмени раздели на подзадачи сходить в магазин и купить сметану», «какие подзадачи у задачи купить пельмени».';
 const NO = new Set(['нет', 'отмена', 'отмени', 'не', 'стоп', 'не надо']);
 
 function escapeHtml(s) {
@@ -24,6 +26,27 @@ function notesFromHtml(html) {
     .replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+function validDate(s) {
+  return s && new Date(s).getUTCFullYear() > 2000 ? s : undefined;
+}
+
+async function addSubtasks(api, ctx, parent, items) {
+  const pid = parent.project_id || await api.defaultProject(ctx.projectId);
+  const made = [];
+  for (const item of items) {
+    const title = P.capitalize(item);
+    const child = await api.createTask(pid, {
+      title,
+      start_date: validDate(parent.start_date),
+      end_date: validDate(parent.end_date),
+    });
+    await api.addSubtask(parent.id, child.id);
+    made.push(`«${title}»`);
+  }
+  const word = made.length === 1 ? 'подзадачу' : 'подзадачи';
+  return { text: `Добавила к «${parent.title}» ${word}: ${made.join(', ')}.`, changed: true };
 }
 
 async function addNote(api, task, note) {
@@ -118,7 +141,7 @@ function listText(tasks, header, now, offset) {
   return `${header}\n${shown.join('\n')}${more}`;
 }
 
-async function handle(body, ctx) {
+async function handleSimple(body, ctx) {
   const { api, offset, projectId } = ctx;
   const req = body.request || {};
   const state = (body.state && body.state.session) || {};
@@ -135,10 +158,20 @@ async function handle(body, ctx) {
   // Подтверждение удаления
   if (state.pending && state.pending.action === 'delete') {
     if (YES.has(cmd.raw.split(' ')[0])) {
-      await api.deleteTask(state.pending.id);
-      return { text: `Удалила задачу «${state.pending.title}».`, changed: true };
+      for (const id of state.pending.ids || [state.pending.id]) await api.deleteTask(id);
+      return { text: /^«/.test(state.pending.title) ? `Удалила: ${state.pending.title}.` : `Удалила задачу «${state.pending.title}».`, changed: true };
     }
-    if (cmd.intent === 'unknown') return { text: 'Хорошо, не удаляю.' };
+    if (cmd.intent === 'unknown' || NO.has(cmd.raw)) return { text: 'Хорошо, не удаляю.' };
+  }
+
+  // Ответ на «какие подзадачи добавить?»
+  if (state.pending && state.pending.action === 'subtasks') {
+    if (NO.has(cmd.raw)) return { text: 'Хорошо, подзадачи не добавляю.' };
+    const items = P.splitItems(req.original_utterance || cmd.raw);
+    if (items.length && cmd.intent === 'unknown') {
+      const parent = (await api.openTasks()).find((t) => t.id === state.pending.id) || { id: state.pending.id, title: state.pending.title };
+      return addSubtasks(api, ctx, parent, items);
+    }
   }
 
   // Ответ на «что записать в заметку?»
@@ -149,6 +182,29 @@ async function handle(body, ctx) {
   }
 
   switch (cmd.intent) {
+    case 'subtasks':
+    case 'subtasksRead': {
+      const tasks = await api.openTasks();
+      const readOnly = cmd.intent === 'subtasksRead';
+      const r = P.parseSubtasks(req.original_utterance || req.command || cmd.raw, tasks, { readOnly });
+      if (!r.parent) {
+        return { text: r.query
+          ? `Не нашла задачу «${r.query}». Скажите «что у меня», чтобы услышать список.`
+          : 'К какой задаче? Скажите, например: «задачу купить пельмени раздели на подзадачи сходить в магазин и купить сметану».' };
+      }
+      if (readOnly) {
+        const full = api.getTask ? await api.getTask(r.parent.id) : r.parent;
+        const subs = (full && full.related_tasks && full.related_tasks.subtask) || [];
+        if (!subs.length) return { text: `У задачи «${r.parent.title}» подзадач нет.` };
+        return { text: `Подзадачи «${r.parent.title}»:\n${subs.map((x, i) => `${i + 1}. ${x.title}${x.done ? ' (выполнена)' : ''}`).join('\n')}` };
+      }
+      if (!r.items.length) {
+        return { text: `Какие подзадачи добавить к «${r.parent.title}»? Перечислите через «и» или запятую.`,
+          state: { pending: { action: 'subtasks', id: r.parent.id, title: r.parent.title } } };
+      }
+      return addSubtasks(api, ctx, r.parent, r.items);
+    }
+
     case 'noteAdd': {
       const tasks = await api.openTasks();
       const orig = req.original_utterance || '';
@@ -259,8 +315,26 @@ async function handle(body, ctx) {
     }
 
     default:
-      return { text: 'Не поняла. ' + HELP };
+      return { text: 'Не поняла. ' + HELP, unknown: true };
   }
+}
+
+// Главный вход. Если подключена нейросеть — каждая фраза идёт секретарю (agent.js).
+// Обычный разбор фраз — если нейросеть не подключена, не ответила вовремя, и для ответов «да/нет» на вопросы.
+async function handle(body, ctx) {
+  const req = body.request || {};
+  const state = (body.state && body.state.session) || {};
+  const said = (req.original_utterance || req.command || '').trim();
+  const isNewEmpty = body.session && body.session.new && !said;
+  if (ctx.llm && said && said.toLowerCase() !== 'ping' && !isNewEmpty && !state.pending) {
+    try {
+      const out = await runAgent(said, ctx, { dateFields });
+      if (out) return out;
+    } catch (e) {
+      (ctx.log || console).error(`[agent] ${e.message}`);
+    }
+  }
+  return handleSimple(body, ctx);
 }
 
 module.exports = { handle, dateFields, sayWhen, daysWord, notesFromHtml };

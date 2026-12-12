@@ -9,8 +9,11 @@ const crypto = require('node:crypto');
 const { Vikunja } = require('./vikunja');
 const { handle } = require('./skill');
 const { tokenize } = require('./parse');
-const { startReminders } = require('./reminders');
+const { startReminders, recentReminders } = require('./reminders');
+const { createTts } = require('./tts');
 const { createHistory } = require('./history');
+const { createLlm } = require('./llm');
+const { syncPriorityColors } = require('./agent');
 
 const cfg = {
   port: Number(process.env.PORT || 3500),
@@ -25,6 +28,11 @@ const cfg = {
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
   telegramApiBase: process.env.TELEGRAM_API_BASE_URL || 'https://api.telegram.org',
+  // Нейросеть Яндекса для свободных фраз (необязательно)
+  gptKey: process.env.YANDEX_GPT_API_KEY || '',
+  gptFolder: process.env.YANDEX_GPT_FOLDER_ID || '',
+  gptModel: process.env.YANDEX_GPT_MODEL || undefined,
+  gptUrl: process.env.YANDEX_GPT_URL || undefined, // только для проверки на поддельной нейросети
   stateDir: process.env.STATE_DIRECTORY || process.env.STATE_DIR || '/var/lib/alice-bridge',
 };
 
@@ -56,7 +64,7 @@ function chatToAliceBody(text, state) {
   };
 }
 
-function createServer({ api, cfg: c, log = console, verifyUser, history = createHistory(null) }) {
+function createServer({ api, cfg: c, log = console, verifyUser, history = createHistory(null), llm = null, tts = null, notices = recentReminders }) {
   const route = `/alice/${c.secret}`;
   const checkUser = verifyUser || ((t) => api.userFromToken(t));
   const verified = new Map(); // sha256(токен) → до какого момента вход подтверждён
@@ -84,9 +92,10 @@ function createServer({ api, cfg: c, log = console, verifyUser, history = create
     return list.length > 60;
   }
 
-  async function run(body) {
+  // Колонке Яндекс даёт 4,5 с на ответ — нейросети оставляем 3 с; на сайте можно подождать дольше
+  async function run(body, llmTimeoutMs = 3000) {
     try {
-      return await handle(body, { api, offset: c.offset, projectId: c.projectId });
+      return await handle(body, { api, offset: c.offset, projectId: c.projectId, llm, llmTimeoutMs });
     } catch (e) {
       log.error(new Date().toISOString(), e.message);
       return { text: 'Не получилось связаться со списком задач. Попробуйте ещё раз чуть позже.' };
@@ -95,6 +104,24 @@ function createServer({ api, cfg: c, log = console, verifyUser, history = create
 
   return http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/alice/health') return send(res, 200, { ok: true });
+
+    if (req.method === 'POST' && req.url === '/alice/tts') {
+      if (tooMany(req)) return send(res, 429, { error: 'Слишком много запросов, подождите минуту' });
+      if (!(await isLoggedIn(req))) return send(res, 401, { error: 'Войдите в список задач' });
+      const body = await readBody(req, 4096);
+      const text = body && String(body.text || '').trim();
+      if (!text) return send(res, 400, { error: 'Нет текста' });
+      const audio = tts ? await tts.synth(text) : null;
+      if (!audio) return send(res, 503, { error: 'Голос Яндекса недоступен' });
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
+      return res.end(audio);
+    }
+
+    if (req.method === 'GET' && req.url.startsWith('/alice/notices')) {
+      if (!(await isLoggedIn(req))) return send(res, 401, { error: 'Войдите в список задач' });
+      const since = Number(new URL(req.url, 'http://x').searchParams.get('since')) || Date.now() - 120000;
+      return send(res, 200, { now: Date.now(), items: notices(since) });
+    }
 
     if (req.method === 'GET' && req.url.startsWith('/alice/history')) {
       if (tooMany(req)) return send(res, 429, { error: 'Слишком много запросов, подождите минуту' });
@@ -107,7 +134,7 @@ function createServer({ api, cfg: c, log = console, verifyUser, history = create
       if (!(await isLoggedIn(req))) return send(res, 401, { error: 'Войдите в список задач' });
       const body = await readBody(req, 8192);
       if (!body || typeof body.text !== 'string' || !body.text.trim()) return send(res, 400, { error: 'Пустой запрос' });
-      const out = await run(chatToAliceBody(body.text, body.state));
+      const out = await run(chatToAliceBody(body.text, body.state), 9000);
       history.add('site', body.text, out.text);
       return send(res, 200, { text: String(out.text).slice(0, 2000), state: out.state || {}, changed: Boolean(out.changed) });
     }
@@ -133,7 +160,15 @@ if (require.main === module) {
     process.exit(1);
   }
   const api = new Vikunja({ baseUrl: cfg.vikunjaUrl, token: cfg.token });
-  createServer({ api, cfg, history: createHistory(cfg.stateDir) }).listen(cfg.port, cfg.host, () => {
+  const llm = createLlm({ apiKey: cfg.gptKey, folderId: cfg.gptFolder, model: cfg.gptModel, url: cfg.gptUrl });
+  console.log(llm ? `Нейросеть для свободных фраз: ${llm.modelUri.replace(/^gpt:\/\/[^/]+\//, '')}` : 'Нейросеть выключена (нет YANDEX_GPT_API_KEY / YANDEX_GPT_FOLDER_ID)');
+  // Цвет задач на Ганте по важности (и для тех, кому важность поставили на сайте)
+  const colorTimer = setInterval(() => {
+    api.openTasks().then((t) => syncPriorityColors(api, t)).catch((e) => console.error(`[colors] ${e.message}`));
+  }, 60000);
+  if (colorTimer.unref) colorTimer.unref();
+  const tts = createTts({ apiKey: cfg.gptKey, folderId: cfg.gptFolder, voice: process.env.YANDEX_TTS_VOICE || undefined });
+  createServer({ api, cfg, history: createHistory(cfg.stateDir), llm, tts }).listen(cfg.port, cfg.host, () => {
     console.log(`Alice bridge слушает ${cfg.host}:${cfg.port}`);
     startReminders({ api, cfg });
   });

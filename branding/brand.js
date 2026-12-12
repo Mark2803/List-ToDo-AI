@@ -71,7 +71,7 @@
   // Окно помощника (как Алиса, только на сайте) — отдельные файлы, подключаем отсюда,
   // чтобы они появились даже там, где браузер запомнил старую страницу.
   function loadAssistant() {
-    var v = '?v=3';
+    var v = '?v=5';
     var css = document.createElement('link');
     css.rel = 'stylesheet';
     css.href = '/branding/assistant.css' + v;
