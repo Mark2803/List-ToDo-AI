@@ -45,7 +45,7 @@ chmod 600 "$ENV"
 
 # Голос Яндекса для ответов на сайте (если ключ не даёт — сайт говорит голосом браузера)
 tts=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize \
-  -H "Authorization: Api-Key $KEY" --data-urlencode "text=Готово" -d lang=ru-RU -d voice=alena -d format=mp3 -d "folderId=$FOLDER")
+  -H "Authorization: Api-Key $KEY" --data-urlencode "text=Готово" -d lang=ru-RU -d voice=marina -d format=mp3 -d "folderId=$FOLDER")
 [ "$tts" = "200" ] && echo "Голос Яндекса: работает" || echo "Голос Яндекса: недоступен с этим ключом (ответ $tts) — на сайте будет голос браузера"
 
 systemctl restart alice-bridge && sleep 2

@@ -111,7 +111,7 @@ function createServer({ api, cfg: c, log = console, verifyUser, history = create
       const body = await readBody(req, 4096);
       const text = body && String(body.text || '').trim();
       if (!text) return send(res, 400, { error: 'Нет текста' });
-      const audio = tts ? await tts.synth(text) : null;
+      const audio = tts ? await tts.synth(text, { voice: String(body.voice || '') }) : null;
       if (!audio) return send(res, 503, { error: 'Голос Яндекса недоступен' });
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length, 'Cache-Control': 'no-store' });
       return res.end(audio);

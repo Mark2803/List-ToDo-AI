@@ -92,3 +92,7 @@
 
 /* Пришло напоминание, пока окно закрыто */
 .tma-fab.has-notice { animation: tma-pulse 1.2s infinite; }
+
+.tma-voice-row { display: flex; gap: 8px; align-items: center; margin-block-end: 4px; }
+.tma-select { flex: 1; padding: 6px 8px; border: 1px solid var(--tma-line); border-radius: 8px; font: inherit; background: #fff; color: var(--tma-fg); }
+.tma-voice-row .tma-refresh { margin: 0; }

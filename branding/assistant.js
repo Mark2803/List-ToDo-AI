@@ -12,6 +12,8 @@
   var KEY_STATE = 'tm-assistant-state';
   var KEY_VOICE = 'tm-assistant-voice';
   var KEY_OPEN = 'tm-assistant-open';
+  var KEY_VOICE_NAME = 'tm-assistant-voice-name'; // 'y:marina' — голос Яндекса, 'b:<имя>' — голос браузера
+  var YANDEX_VOICES = [['marina', 'Марина'], ['jane', 'Джейн'], ['omazh', 'Омаж'], ['zahar', 'Захар'], ['filipp', 'Филипп'], ['ermil', 'Ермил'], ['madi_ru', 'Мади']];
 
   var EXAMPLES = [
     ['Добавить', 'завтра в 11 срочно позвонить поставщику улуна'],
@@ -139,7 +141,47 @@
     container.appendChild(wrap);
   }
 
+  // Выбор голоса: голоса Яндекса (SpeechKit) и русские голоса этого браузера
+  var voiceSelect = el('select', 'tma-select');
+  function fillVoiceSelect() {
+    var cur = voiceChoice();
+    voiceSelect.textContent = '';
+    var g1 = el('optgroup');
+    g1.label = 'Голоса Яндекса';
+    YANDEX_VOICES.forEach(function (v) { var o = el('option', '', v[1]); o.value = 'y:' + v[0]; g1.appendChild(o); });
+    voiceSelect.appendChild(g1);
+    var list = window.speechSynthesis ? window.speechSynthesis.getVoices().filter(function (v) { return /^ru/i.test(v.lang); }) : [];
+    if (list.length) {
+      var g2 = el('optgroup');
+      g2.label = 'Голоса этого браузера';
+      list.forEach(function (v) { var o = el('option', '', v.name.replace(/^(Microsoft|Google)\s*/, '')); o.value = 'b:' + v.name; g2.appendChild(o); });
+      voiceSelect.appendChild(g2);
+    }
+    voiceSelect.value = cur;
+    if (voiceSelect.value !== cur) voiceSelect.value = 'y:marina';
+  }
+  voiceSelect.addEventListener('change', function () {
+    try { localStorage.setItem(KEY_VOICE_NAME, voiceSelect.value); } catch (e) { /* */ }
+    yandexVoice = true; // новый выбор — пробуем снова
+    pickVoice();
+  });
+
   function buildHelp() {
+    helpView.appendChild(el('h4', '', 'Голос ответов'));
+    var vrow = el('div', 'tma-voice-row');
+    vrow.appendChild(voiceSelect);
+    var listen = el('button', 'tma-refresh', '▶ Послушать');
+    listen.type = 'button';
+    listen.addEventListener('click', function () {
+      try { localStorage.setItem(KEY_VOICE, '1'); } catch (e) { /* */ }
+      renderVoice();
+      speak('Здравствуйте, Марк! Я ваш секретарь. Что запланируем?');
+    });
+    vrow.appendChild(listen);
+    helpView.appendChild(vrow);
+    helpView.appendChild(el('p', 'tma-muted', 'Голоса Яндекса звучат естественнее, но нужен доступ ключа к SpeechKit. Без него говорит голос браузера.'));
+    fillVoiceSelect();
+    if (window.speechSynthesis) window.speechSynthesis.addEventListener('voiceschanged', fillVoiceSelect);
     helpView.appendChild(el('h4', '', 'Как дать команду'));
     var ol = el('ol');
     ['Нажмите 🎤 и скажите команду (или напишите её в поле внизу).',
@@ -222,6 +264,9 @@
   // Ответы голосом: сначала голос Яндекса (SpeechKit через наш сервер), если недоступен — голос браузера
   var audio = null;
   var yandexVoice = true;
+  function voiceChoice() {
+    try { return localStorage.getItem(KEY_VOICE_NAME) || 'y:marina'; } catch (e) { return 'y:marina'; }
+  }
   // Голос браузера. В Chrome: русский голос выбираем явно (иначе бывает тишина),
   // и не вызываем cancel() прямо перед speak() — из-за этого Chrome иногда молчит.
   var ruVoice = null;
@@ -229,6 +274,11 @@
     if (!window.speechSynthesis) return;
     var list = window.speechSynthesis.getVoices() || [];
     var ru = list.filter(function (v) { return /^ru/i.test(v.lang); });
+    var chosen = voiceChoice();
+    if (chosen.indexOf('b:') === 0) {
+      var exact = ru.filter(function (v) { return v.name === chosen.slice(2); })[0];
+      if (exact) { ruVoice = exact; return; }
+    }
     ruVoice = ru.filter(function (v) { return /google/i.test(v.name); })[0]
       || ru.filter(function (v) { return /(svetlana|irina|dariya|natalia|ekaterina)/i.test(v.name); })[0]
       || ru[0] || null;
@@ -262,13 +312,17 @@
   function speak(text) {
     if (!voiceOn() || !text) return;
     if (audio) { try { audio.pause(); } catch (e) { /* */ } audio = null; }
-    if (!yandexVoice || !token()) { browserSpeak(text); return; }
+    var choice = voiceChoice();
+    if (choice.indexOf('y:') !== 0 || !yandexVoice || !token()) { browserSpeak(text); return; }
     fetch('/alice/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
-      body: JSON.stringify({ text: String(text).slice(0, 900) }),
+      body: JSON.stringify({ text: String(text).slice(0, 900), voice: choice.slice(2) }),
     }).then(function (res) {
-      if (res.status === 503) yandexVoice = false; // ключ без права на голос — дальше голосом браузера
+      if (res.status === 503) { // ключ без права на голос — дальше голосом браузера
+        yandexVoice = false;
+        setStatus('Голос Яндекса пока недоступен (ключу нужен доступ к SpeechKit) — говорю голосом браузера.');
+      }
       if (!res.ok) throw new Error('tts');
       return res.blob();
     }).then(function (blob) {

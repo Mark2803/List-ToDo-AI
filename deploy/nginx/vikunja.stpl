@@ -47,7 +47,7 @@ server {
 		proxy_pass http://127.0.0.1:3456;
 		# Без сжатия от Vikunja, чтобы nginx мог вставить наши стили в страницу
 		proxy_set_header Accept-Encoding "";
-		sub_filter '</head>' '<link rel="stylesheet" href="/branding/brand.css?v=9"><script src="/branding/brand.js?v=9" defer></script></head>';
+		sub_filter '</head>' '<link rel="stylesheet" href="/branding/brand.css?v=10"><script src="/branding/brand.js?v=10" defer></script></head>';
 		sub_filter '<title>Vikunja</title>' '<title>Задачи · Чайный Мастер</title>';
 		sub_filter 'href="/favicon.ico"' 'href="/branding/icon.svg" type="image/svg+xml"';
 		sub_filter '/images/icons/apple-touch-icon-180x180.png' '/branding/icon.svg';

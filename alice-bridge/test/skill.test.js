@@ -444,3 +444,14 @@ test('секретарь: «очисти список» → вопрос → «�
   assert.strictEqual(out.text, 'Хорошо, не удаляю.');
   assert.strictEqual(api.tasks.length, 1);
 });
+
+test('голос SpeechKit: выбранный голос из списка, чужой — заменяется на голос по умолчанию', async () => {
+  const { createTts } = require('../src/tts');
+  const sent = [];
+  const fetchImpl = async (u, o) => { sent.push(Object.fromEntries(o.body)); return { ok: true, arrayBuffer: async () => new ArrayBuffer(3) }; };
+  const tts = createTts({ apiKey: 'K', folderId: 'F', fetchImpl });
+  await tts.synth('привет', { voice: 'zahar' });
+  await tts.synth('привет', { voice: 'hacker' });
+  assert.deepStrictEqual(sent.map((b) => b.voice), ['zahar', 'marina']);
+  assert.strictEqual(sent[0].format, 'mp3');
+});
