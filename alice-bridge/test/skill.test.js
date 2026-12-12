@@ -164,3 +164,16 @@ test('настройка проекта: создаёт «Чайный маст�
   assert.ok(viewUpdate && viewUpdate[2].position < 100);
   assert.strictEqual(tasks[0].project_id, 5);
 });
+
+test('день недели + время от Алисы; «завтра» без разметки', async () => {
+  const api = new FakeApi();
+  // «напомни позвонить поставщику в пятницу в 18»: Алиса размечает только «в 18» (токены 5..6)
+  await say(api, 'напомни позвонить поставщику в пятницу в 18', [
+    { type: 'YANDEX.DATETIME', tokens: { start: 6, end: 7 }, value: { hour: 18 } },
+  ]);
+  assert.strictEqual(api.tasks[0].title, 'Позвонить поставщику');
+  assert.strictEqual(api.tasks[0].reminders[0].reminder, '2026-12-18T15:00:00Z');
+  await say(api, 'добавь задачу купить чай на завтра', []);
+  assert.strictEqual(api.tasks[1].title, 'Купить чай');
+  assert.strictEqual(api.tasks[1].due_date, '2026-12-13T20:59:00Z');
+});

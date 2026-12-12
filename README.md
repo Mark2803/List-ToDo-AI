@@ -68,7 +68,15 @@ bash /opt/list-todo-ai/deploy/install-alice.sh
 
 ## Оформление
 
-Свой логотип и значок «Чайный Мастер», без лам и «При поддержке Vikunja» (`branding/`, `deploy/apply-branding.sh`). Сама Vikunja не меняется: логотип — настройка `customlogourl`, остальное — стили, которые nginx вставляет в страницу. После обновления Vikunja проверить, что ламы не вернулись (классы — в `branding/brand.css`).
+Логотип интернет-магазина «Чайный Мастер» (из TeaMarketV2 `brand-logo.svg`), свой значок и приложение на телефоне, без лам, без пункта «О Vikunja» и слова «Vikunja» в интерфейсе (`brand.js` заменяет надписи), «Trash» → «Корзина» (`branding/`, `deploy/apply-branding.sh`). Сама Vikunja не меняется: логотип — настройка `customlogourl`, остальное — стили, которые nginx вставляет в страницу. После обновления Vikunja проверить, что ламы не вернулись (классы — в `branding/brand.css`).
+
+## Проверка навыка с компьютера (Windows PowerShell)
+
+14 сценариев: помощь, добавление, напоминание с днём недели и временем, задача на 3 дня, «что у меня завтра», выполнение, перенос, удаление с подтверждением, непонятная фраза; тестовые задачи в конце удаляются. Адрес навыка печатает `bash deploy/check.sh` на сервере.
+
+```powershell
+$f="$env:TEMP\test-alice.ps1"; irm https://raw.githubusercontent.com/Mark2803/List-ToDo-AI/main/tools/test-alice.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
+```
 
 ## Проверка
 

@@ -31,4 +31,7 @@ journalctl -u alice-bridge -n 3 --no-pager -o cat | grep -i 'напомин' || 
 
 echo; echo "=== 5/5 Оформление «Чайный Мастер» ==="
 bash "$HERE/apply-branding.sh"
+
+echo; echo "=== Проверка ==="
+bash "$HERE/check.sh"
 echo; echo "Всё готово."

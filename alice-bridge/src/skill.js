@@ -31,6 +31,12 @@ function sayDay(d, now) {
   return diff > 0 && diff < 7 ? `${WD[d.getUTCDay()]}, ${base}` : base;
 }
 
+// «на завтра», «в пятницу, 18 декабря в 18:00», «на 25 декабря»
+function onWhen(when, now) {
+  const w = sayWhen(when, now);
+  return /^во? /.test(w) ? w : `на ${w}`;
+}
+
 function sayWhen(when, now) {
   const day = sayDay(when.date, now);
   if (!when.hasTime) return day;
@@ -130,7 +136,7 @@ async function handle(body, ctx) {
       }
       const r = isReminder ? (cmd.when.hasTime ? ', напомню' : ', напомню в 9 утра') : '';
       const len = cmd.durationDays > 1 ? `, ${daysWord(cmd.durationDays)}` : '';
-      return { text: `Добавила «${title}» на ${sayWhen(cmd.when, now)}${len}${r}.` };
+      return { text: `Добавила «${title}» ${onWhen(cmd.when, now)}${len}${r}.` };
     }
 
     case 'list': {
@@ -177,7 +183,7 @@ async function handle(body, ctx) {
       const e0 = parseVikunjaDate(task.end_date, offset);
       if (!days && s0 && e0) days = Math.round((P.startOfDay(e0) - P.startOfDay(s0)) / 86400000) + 1;
       await api.updateTask(task.id, dateFields(cmd.when, offset, hadReminder || cmd.when.hasTime, days));
-      return { text: `Перенесла «${task.title}» на ${sayWhen(cmd.when, now)}.` };
+      return { text: `Перенесла «${task.title}» ${onWhen(cmd.when, now)}.` };
     }
 
     default:

@@ -96,25 +96,46 @@ function nextWeekday(now, wd) {
 }
 
 // Ищет дату во фразе. Возвращает { when: {date, hasTime} | null, rest: tokens без даты }
+const RELATIVE_DAYS = { 'сегодня': 0, 'завтра': 1, 'послезавтра': 2 };
+
+// Свой поиск дня (если Алиса его не разметила): сегодня/завтра/послезавтра или день недели
+function ownDay(tokens, drop, now) {
+  for (let i = 0; i < tokens.length; i++) {
+    if (drop.has(i)) continue;
+    let d = null;
+    if (tokens[i] in RELATIVE_DAYS) { d = startOfDay(now); d.setUTCDate(d.getUTCDate() + RELATIVE_DAYS[tokens[i]]); }
+    else if (WEEKDAYS[tokens[i]] !== undefined) d = nextWeekday(now, WEEKDAYS[tokens[i]]);
+    if (!d) continue;
+    drop.add(i);
+    if (i > 0 && DATE_PREPOSITIONS.has(tokens[i - 1])) drop.add(i - 1);
+    return d;
+  }
+  return null;
+}
+
 function extractDate(tokens, entities, now) {
   const drop = new Set();
   let when = null;
+  let entityHasDay = false;
   for (const e of entities || []) {
     if (e.type !== 'YANDEX.DATETIME' || !e.tokens) continue;
-    when = resolveYandexDatetime(e.value || {}, now);
+    const v = e.value || {};
+    when = resolveYandexDatetime(v, now);
+    entityHasDay = ['day', 'month', 'year'].some((k) => v[k] !== undefined);
     for (let i = e.tokens.start; i < e.tokens.end; i++) drop.add(i);
     const before = e.tokens.start - 1;
     if (before >= 0 && DATE_PREPOSITIONS.has(tokens[before])) drop.add(before);
     break;
   }
   if (!when) {
-    for (let i = 0; i < tokens.length; i++) {
-      const wd = WEEKDAYS[tokens[i]];
-      if (wd === undefined) continue;
-      when = { date: nextWeekday(now, wd), hasTime: false };
-      drop.add(i);
-      if (i > 0 && DATE_PREPOSITIONS.has(tokens[i - 1])) drop.add(i - 1);
-      break;
+    const d = ownDay(tokens, drop, now);
+    if (d) when = { date: d, hasTime: false };
+  } else if (!entityHasDay && when.hasTime) {
+    // Алиса разметила только время, а день недели — нет: «в пятницу в 18»
+    const d = ownDay(tokens, drop, now);
+    if (d) {
+      d.setUTCHours(when.date.getUTCHours(), when.date.getUTCMinutes(), 0, 0);
+      when = { date: d, hasTime: true };
     }
   }
   return { when, dropped: drop };
