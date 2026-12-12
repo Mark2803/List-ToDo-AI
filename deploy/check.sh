@@ -5,7 +5,8 @@ set -uo pipefail
 ENV_FILE=/etc/list-todo-ai/alice.env
 DOMAIN="${DOMAIN:-todo.tea-master-team.ru}"
 echo "Службы: vikunja=$(systemctl is-active vikunja), alice-bridge=$(systemctl is-active alice-bridge)"
-curl -fsS "https://$DOMAIN/" | grep -q 'branding/brand.js' && echo "Оформление: подключено" || echo "Оформление: НЕ подключено"
+page=$(curl -fsS "https://$DOMAIN/" || true)
+grep -q 'branding/brand.js' <<<"$page" && echo "Оформление: подключено" || echo "Оформление: НЕ подключено"
 grep -q '^TELEGRAM_CHAT_ID=.' "$ENV_FILE" && echo "Напоминания в Telegram: настроены" || echo "Напоминания в Telegram: не настроены"
 ( set -a; . "$ENV_FILE"; set +a
   node -e '

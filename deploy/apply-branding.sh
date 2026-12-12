@@ -29,8 +29,16 @@ nginx -t
 
 systemctl restart vikunja
 sleep 3
-curl -fsS "https://$DOMAIN/" | grep -q 'branding/brand.css' || { echo "Стили не вставились, пришлите вывод этой команды"; exit 1; }
-curl -fsS "https://$DOMAIN/branding/assistant.js" | grep -q 'tmAssistant' || { echo "Окно помощника не отдаётся, пришлите вывод этой команды"; exit 1; }
+# Сначала скачиваем целиком, потом ищем: «curl | grep -q» с pipefail ложно падает на больших файлах
+page=$(curl -fsS "https://$DOMAIN/" || true)
+grep -q 'branding/brand.css' <<<"$page" || { echo "Стили не вставились, пришлите вывод этой команды"; exit 1; }
+js=$(curl -fsS "https://$DOMAIN/branding/assistant.js" || true)
+if ! grep -q 'tmAssistant' <<<"$js"; then
+  echo "Окно помощника не отдаётся, пришлите вывод этой команды. Подробности:"
+  curl -sS -o /dev/null -w 'ответ сайта: %{http_code}\n' "https://$DOMAIN/branding/assistant.js" || true
+  ls -l /opt/list-todo-ai/branding/ || true
+  exit 1
+fi
 code=$(curl -s -o /dev/null -w '%{http_code}' "https://$DOMAIN/alice/history")
 [ "$code" = "401" ] && echo "Окно помощника: сервер на месте (без входа не пускает — так и надо)" || echo "ВНИМАНИЕ: /alice/history ответил $code (ждали 401)"
 echo "ГОТОВО: обновите страницу (Ctrl+F5, при необходимости дважды)"
