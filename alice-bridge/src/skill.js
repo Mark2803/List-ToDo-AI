@@ -8,7 +8,31 @@ const YES = new Set(['да', 'удали', 'удаляй', 'подтвержда
 
 const HELP = 'Я веду ваш список задач. Скажите, например: «добавь задачу купить молоко на завтра», '
   + '«напомни позвонить маме в пятницу в 18:00», «что у меня сегодня», «выполнил купить молоко», '
-  + '«перенеси отчёт на понедельник» или «удали задачу отчёт».';
+  + '«перенеси отчёт на понедельник», «удали задачу отчёт». Заметки: «добавь заметку к задаче купить чай: взять улун» '
+  + 'и «прочитай заметки к задаче купить чай».';
+const NO = new Set(['нет', 'отмена', 'отмени', 'не', 'стоп', 'не надо']);
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Описание задачи в Vikunja — HTML. Превращаем в строки обычного текста.
+function notesFromHtml(html) {
+  return String(html || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote|pre)>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .split('\n').map((l) => l.trim()).filter(Boolean);
+}
+
+async function addNote(api, task, note) {
+  const full = api.getTask ? await api.getTask(task.id) : ((await api.openTasks()).find((t) => t.id === task.id) || task);
+  const before = (full && full.description) || '';
+  const text = note.trim();
+  await api.updateTask(task.id, { description: `${before}<p>${escapeHtml(text[0].toUpperCase() + text.slice(1))}</p>` });
+  return { text: `Записала заметку к «${task.title}».`, changed: true };
+}
 
 function parseVikunjaDate(s, offset) {
   if (!s) return null;
@@ -112,12 +136,60 @@ async function handle(body, ctx) {
   if (state.pending && state.pending.action === 'delete') {
     if (YES.has(cmd.raw.split(' ')[0])) {
       await api.deleteTask(state.pending.id);
-      return { text: `Удалила задачу «${state.pending.title}».` };
+      return { text: `Удалила задачу «${state.pending.title}».`, changed: true };
     }
     if (cmd.intent === 'unknown') return { text: 'Хорошо, не удаляю.' };
   }
 
+  // Ответ на «что записать в заметку?»
+  if (state.pending && state.pending.action === 'note') {
+    const said = (req.original_utterance || cmd.raw).trim();
+    if (NO.has(cmd.raw)) return { text: 'Хорошо, заметку не добавляю.' };
+    if (said && cmd.intent === 'unknown') return addNote(api, { id: state.pending.id, title: state.pending.title }, said);
+  }
+
   switch (cmd.intent) {
+    case 'noteAdd': {
+      const tasks = await api.openTasks();
+      const orig = req.original_utterance || '';
+      const colon = orig.indexOf(':');
+      let task = null;
+      let note = '';
+      if (colon > 0) {
+        // Набрано на сайте с двоеточием: «заметка к задаче купить чай: взять улун»
+        task = P.findTask(P.parseRequest({ original_utterance: orig.slice(0, colon) }, offset).title, tasks);
+        note = orig.slice(colon + 1).trim();
+      } else {
+        const hit = P.splitTaskAndNote(cmd.words, tasks);
+        if (hit) { task = hit.task; note = hit.note; }
+      }
+      if (!cmd.title) return { text: 'К какой задаче добавить заметку? Скажите, например: «добавь заметку к задаче купить чай: взять улун».' };
+      if (!task) return { text: `Не нашла задачу в «${cmd.title}». Скажите «что у меня», чтобы услышать список, и назовите задачу точнее.` };
+      if (!note) {
+        return { text: `Что записать в заметку к «${task.title}»?`, state: { pending: { action: 'note', id: task.id, title: task.title } } };
+      }
+      return addNote(api, task, note);
+    }
+
+    case 'noteRead': {
+      if (!cmd.title) return { text: 'К какой задаче прочитать заметки? Например: «прочитай заметки к задаче купить чай».' };
+      const task = P.findTask(cmd.title, await api.openTasks());
+      if (!task) return { text: `Не нашла задачу «${cmd.title}». Скажите «что у меня», чтобы услышать список.` };
+      const full = api.getTask ? await api.getTask(task.id) : task;
+      const lines = notesFromHtml(full && full.description);
+      if (!lines.length) return { text: `У задачи «${task.title}» заметок нет. Добавить: «добавь заметку к задаче ${task.title.toLowerCase()}: …».` };
+      let text = `Заметки к «${task.title}»:`;
+      let shown = 0;
+      for (const l of lines) {
+        const line = `\n${lines.length > 1 ? `${shown + 1}. ` : ''}${l}`;
+        if (text.length + line.length > 900) break;
+        text += line;
+        shown++;
+      }
+      if (shown < lines.length) text += '\nОстальное — на странице задачи.';
+      return { text };
+    }
+
     case 'help':
       return { text: HELP };
 
@@ -132,11 +204,11 @@ async function handle(body, ctx) {
       if (!cmd.when) {
         return { text: isReminder
           ? `Добавила «${title}», но не поняла, когда напомнить. Скажите, например: «перенеси ${cmd.title} на завтра в 10».`
-          : `Добавила задачу «${title}».` };
+          : `Добавила задачу «${title}».`, changed: true };
       }
       const r = isReminder ? (cmd.when.hasTime ? ', напомню' : ', напомню в 9 утра') : '';
       const len = cmd.durationDays > 1 ? `, ${daysWord(cmd.durationDays)}` : '';
-      return { text: `Добавила «${title}» ${onWhen(cmd.when, now)}${len}${r}.` };
+      return { text: `Добавила «${title}» ${onWhen(cmd.when, now)}${len}${r}.`, changed: true };
     }
 
     case 'list': {
@@ -167,7 +239,7 @@ async function handle(body, ctx) {
       if (!task) return { text: `Не нашла задачу «${cmd.title}». Скажите «что у меня», чтобы услышать список.` };
       if (cmd.intent === 'done') {
         await api.updateTask(task.id, { done: true });
-        return { text: `Отлично, «${task.title}» выполнена.` };
+        return { text: `Отлично, «${task.title}» выполнена.`, changed: true };
       }
       if (cmd.intent === 'delete') {
         return {
@@ -183,7 +255,7 @@ async function handle(body, ctx) {
       const e0 = parseVikunjaDate(task.end_date, offset);
       if (!days && s0 && e0) days = Math.round((P.startOfDay(e0) - P.startOfDay(s0)) / 86400000) + 1;
       await api.updateTask(task.id, dateFields(cmd.when, offset, hadReminder || cmd.when.hasTime, days));
-      return { text: `Перенесла «${task.title}» ${onWhen(cmd.when, now)}.` };
+      return { text: `Перенесла «${task.title}» ${onWhen(cmd.when, now)}.`, changed: true };
     }
 
     default:
@@ -191,4 +263,4 @@ async function handle(body, ctx) {
   }
 }
 
-module.exports = { handle, dateFields, sayWhen, daysWord };
+module.exports = { handle, dateFields, sayWhen, daysWord, notesFromHtml };

@@ -6,6 +6,8 @@
 const WEEKDAYS = {
   'понедельник': 1, 'вторник': 2, 'среда': 3, 'среду': 3, 'четверг': 4,
   'пятница': 5, 'пятницу': 5, 'суббота': 6, 'субботу': 6, 'воскресенье': 0,
+  // «с понедельника на 3 дня», «до пятницы»
+  'понедельника': 1, 'вторника': 2, 'среды': 3, 'четверга': 4, 'пятницы': 5, 'субботы': 6, 'воскресенья': 0,
 };
 const DATE_PREPOSITIONS = new Set(['на', 'в', 'во', 'к', 'до', 'с']);
 const NUMBER_WORDS = { 'один': 1, 'одну': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8, 'девять': 9, 'десять': 10 };
@@ -14,12 +16,16 @@ const WEEK_WORDS = new Set(['неделю', 'недели', 'недель']);
 
 const INTENTS = [
   { name: 'help', re: /^(помощь|справка|что ты умеешь|что умеешь|как пользоваться)/ },
+  // Заметки к задаче (хранятся в описании задачи в Vikunja). Должны стоять раньше «добавь» и «что у меня».
+  { name: 'noteAdd', prefix: [['добавь', 'заметку'], ['добавь', 'заметка'], ['добавь', 'примечание'], ['запиши', 'заметку'], ['запиши', 'в', 'заметку'], ['сделай', 'заметку'], ['новая', 'заметка'], ['заметка'], ['допиши']] },
+  { name: 'noteRead', prefix: [['прочитай', 'заметки'], ['прочитай', 'заметку'], ['прочти', 'заметки'], ['прочти', 'заметку'], ['покажи', 'заметки'], ['покажи', 'заметку'], ['какие', 'заметки'], ['что', 'в', 'заметках'], ['заметки']] },
   { name: 'add', prefix: [['напомни', 'мне'], ['напомни'], ['добавь', 'задачу'], ['добавь'], ['создай', 'задачу'], ['создай'], ['запиши', 'задачу'], ['запиши'], ['новая', 'задача'], ['новую', 'задачу']] },
   { name: 'done', prefix: [['отметь', 'задачу'], ['отметь'], ['выполнил', 'задачу'], ['выполнила', 'задачу'], ['выполнил'], ['выполнила'], ['сделал'], ['сделала'], ['закрой', 'задачу'], ['закрой'], ['заверши', 'задачу'], ['заверши'], ['готово']] },
   { name: 'delete', prefix: [['удали', 'задачу'], ['удали']] },
   { name: 'move', prefix: [['перенеси', 'задачу'], ['перенеси'], ['передвинь', 'задачу'], ['передвинь']] },
   { name: 'list', re: /(что у меня|какие (у меня )?(задачи|дела|планы)|мои (задачи|дела)|список (задач|дел)|покажи (задачи|дела|список)|что (нужно|надо) сделать|что запланировано)/ },
 ];
+const NOTE_LINK = new Set(['к', 'ко', 'для', 'в', 'по', 'задаче', 'задачу', 'задачи']);
 const DONE_TRAILING = new Set(['выполненной', 'выполненным', 'сделанной', 'как', 'готовой']);
 
 function tokenize(text) {
@@ -97,20 +103,53 @@ function nextWeekday(now, wd) {
 
 // Ищет дату во фразе. Возвращает { when: {date, hasTime} | null, rest: tokens без даты }
 const RELATIVE_DAYS = { 'сегодня': 0, 'завтра': 1, 'послезавтра': 2 };
+const MONTHS = {
+  'января': 0, 'февраля': 1, 'марта': 2, 'апреля': 3, 'мая': 4, 'июня': 5,
+  'июля': 6, 'августа': 7, 'сентября': 8, 'октября': 9, 'ноября': 10, 'декабря': 11,
+};
+const HOUR_WORDS = new Set(['час', 'часа', 'часов', 'утра', 'ночи']);
+const PM_WORDS = new Set(['дня', 'вечера']);
+const num = (t) => (/^\d+$/.test(t || '') ? Number(t) : NUMBER_WORDS[t]);
 
-// Свой поиск дня (если Алиса его не разметила): сегодня/завтра/послезавтра или день недели
-function ownDay(tokens, drop, now) {
+// Свой разбор (если Алиса не разметила): день — сегодня/завтра/послезавтра, день недели, «15 декабря»,
+// «через 3 дня / через неделю»; время — «в 18», «в 18:30», «в 7 вечера». Найденные слова попадают в drop.
+function ownDates(tokens, drop, now, { wantDay = true, wantTime = true } = {}) {
+  let day = null;
+  let time = null;
+  const prep = (i) => { if (i > 0 && DATE_PREPOSITIONS.has(tokens[i - 1]) && !drop.has(i - 1)) drop.add(i - 1); };
   for (let i = 0; i < tokens.length; i++) {
     if (drop.has(i)) continue;
-    let d = null;
-    if (tokens[i] in RELATIVE_DAYS) { d = startOfDay(now); d.setUTCDate(d.getUTCDate() + RELATIVE_DAYS[tokens[i]]); }
-    else if (WEEKDAYS[tokens[i]] !== undefined) d = nextWeekday(now, WEEKDAYS[tokens[i]]);
-    if (!d) continue;
-    drop.add(i);
-    if (i > 0 && DATE_PREPOSITIONS.has(tokens[i - 1])) drop.add(i - 1);
-    return d;
+    const t = tokens[i];
+    if (wantDay && !day) {
+      if (t in RELATIVE_DAYS) { day = startOfDay(now); day.setUTCDate(day.getUTCDate() + RELATIVE_DAYS[t]); drop.add(i); prep(i); continue; }
+      if (WEEKDAYS[t] !== undefined) { day = nextWeekday(now, WEEKDAYS[t]); drop.add(i); prep(i); continue; }
+      if (/^\d{1,2}$/.test(t) && tokens[i + 1] in MONTHS) {
+        day = startOfDay(now); day.setUTCDate(1); day.setUTCMonth(MONTHS[tokens[i + 1]]); day.setUTCDate(Number(t));
+        if (day < startOfDay(now)) day.setUTCFullYear(day.getUTCFullYear() + 1);
+        drop.add(i); drop.add(i + 1); prep(i); continue;
+      }
+      if (t === 'через') {
+        const n = num(tokens[i + 1]);
+        const u = n !== undefined ? i + 2 : i + 1;
+        if (DAY_WORDS.has(tokens[u]) || WEEK_WORDS.has(tokens[u])) {
+          day = startOfDay(now); day.setUTCDate(day.getUTCDate() + (n !== undefined ? n : 1) * (WEEK_WORDS.has(tokens[u]) ? 7 : 1));
+          for (let k = i; k <= u; k++) drop.add(k);
+          continue;
+        }
+      }
+    }
+    if (wantTime && !time && (t === 'в' || t === 'к') && /^\d{1,2}$/.test(tokens[i + 1] || '') && !(tokens[i + 2] in MONTHS)) {
+      let h = Number(tokens[i + 1]);
+      if (h > 23) continue;
+      let m = 0;
+      let j = i + 2;
+      if (/^\d{2}$/.test(tokens[j] || '') && Number(tokens[j]) < 60) { m = Number(tokens[j]); j++; }
+      if (PM_WORDS.has(tokens[j]) && h < 12) { h += 12; j++; } else if (HOUR_WORDS.has(tokens[j])) j++;
+      time = { h, m };
+      for (let k = i; k < j; k++) drop.add(k);
+    }
   }
-  return null;
+  return { day, time };
 }
 
 function extractDate(tokens, entities, now) {
@@ -128,14 +167,21 @@ function extractDate(tokens, entities, now) {
     break;
   }
   if (!when) {
-    const d = ownDay(tokens, drop, now);
-    if (d) when = { date: d, hasTime: false };
+    const { day, time } = ownDates(tokens, drop, now);
+    if (day || time) {
+      const d = day ? new Date(day.getTime()) : startOfDay(now);
+      if (time) {
+        d.setUTCHours(time.h, time.m, 0, 0);
+        if (!day && d <= now) d.setUTCDate(d.getUTCDate() + 1); // «в 9» уже прошло — завтра
+      }
+      when = { date: d, hasTime: Boolean(time) };
+    }
   } else if (!entityHasDay && when.hasTime) {
-    // Алиса разметила только время, а день недели — нет: «в пятницу в 18»
-    const d = ownDay(tokens, drop, now);
-    if (d) {
-      d.setUTCHours(when.date.getUTCHours(), when.date.getUTCMinutes(), 0, 0);
-      when = { date: d, hasTime: true };
+    // Алиса разметила только время, а день — нет: «в пятницу в 18»
+    const { day } = ownDates(tokens, drop, now, { wantTime: false });
+    if (day) {
+      day.setUTCHours(when.date.getUTCHours(), when.date.getUTCMinutes(), 0, 0);
+      when = { date: day, hasTime: true };
     }
   }
   return { when, dropped: drop };
@@ -167,6 +213,12 @@ function parseRequest(request, offsetMinutes, nowMs) {
     ? request.nlu.tokens.map((t) => t.toLowerCase().replace(/ё/g, 'е'))
     : tokenize(request.command || request.original_utterance);
   const { intent, consumed } = detectIntent(tokens);
+  if (intent === 'noteAdd' || intent === 'noteRead') {
+    // В тексте заметки даты не разбираем: «позвонить завтра в 10» — это сам текст
+    let words = tokens.slice(consumed);
+    while (words.length && NOTE_LINK.has(words[0])) words = words.slice(1);
+    return { intent, title: words.join(' '), words, when: null, durationDays: null, now, raw: tokens.join(' ') };
+  }
   const { when, dropped } = extractDate(tokens, request.nlu && request.nlu.entities, now);
   const durationDays = extractDuration(tokens, dropped);
 
@@ -207,7 +259,25 @@ function findTask(query, tasks) {
   return bestScore >= 0.5 ? best : null;
 }
 
+// «добавь заметку к задаче купить чай позвонить поставщику» — где кончается название задачи?
+// Перебираем места разреза и берём то, где начало лучше всего совпадает с названием открытой задачи.
+function splitTaskAndNote(words, tasks) {
+  let best = null;
+  for (let k = 1; k <= words.length; k++) {
+    const head = words.slice(0, k).join(' ');
+    for (const task of tasks) {
+      const there = similarity(head, task.title); // сказанное есть в названии
+      if (there < 0.5) continue;
+      const score = there * similarity(task.title, head); // и название покрыто сказанным
+      if (!best || score > best.score + 1e-9) best = { task, score, k };
+    }
+  }
+  if (!best) return null;
+  return { task: best.task, note: words.slice(best.k).join(' ') };
+}
+
 module.exports = {
+  splitTaskAndNote,
   tokenize, detectIntent, resolveYandexDatetime, extractDate, parseRequest,
   toUtcIso, shiftedNow, startOfDay, capitalize, similarity, findTask,
 };

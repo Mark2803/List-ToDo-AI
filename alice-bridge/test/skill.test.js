@@ -177,3 +177,101 @@ test('день недели + время от Алисы; «завтра» бе�
   assert.strictEqual(api.tasks[1].title, 'Купить чай');
   assert.strictEqual(api.tasks[1].due_date, '2026-12-13T20:59:00Z');
 });
+
+test('свой разбор времени: «завтра в 10 30», «в 7 вечера», «15 декабря», «через неделю»', () => {
+  const P = require('../src/parse');
+  const r = (t) => P.parseRequest({ nlu: { tokens: P.tokenize(t), entities: [] } }, 180, NOW);
+  let c = r('добавь задачу созвон завтра в 10 30');
+  assert.strictEqual(c.title, 'созвон');
+  assert.strictEqual(c.when.date.toISOString(), '2026-12-13T10:30:00.000Z'); // сдвинутое время = МСК
+  c = r('напомни полить цветы в 7 вечера');
+  assert.strictEqual(c.title, 'полить цветы');
+  assert.strictEqual(c.when.date.getUTCHours(), 19);
+  c = r('добавь задачу отчёт 15 января');
+  assert.strictEqual(c.when.date.toISOString().slice(0, 10), '2027-01-15');
+  c = r('добавь задачу инвентаризация через неделю');
+  assert.strictEqual(c.title, 'инвентаризация');
+  assert.strictEqual(c.when.date.toISOString().slice(0, 10), '2026-12-19');
+});
+
+test('окно помощника: без входа — 401, с входом — ответ и признак изменений', async () => {
+  const { createServer } = require('../src/server');
+  const api = new FakeApi();
+  const srv = createServer({
+    api, cfg: { secret: 'abcdefabcdefabcdef', offset: 180, projectId: null }, log: { error() {} },
+    verifyUser: async (t) => (t === 'good.jwt.token-1234567890' ? { id: 1 } : null),
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/alice/chat`;
+  const post = (auth, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) }, body: JSON.stringify(body) });
+  try {
+    assert.strictEqual((await post(null, { text: 'помощь' })).status, 401);
+    assert.strictEqual((await post('bad.jwt.token-1234567890', { text: 'помощь' })).status, 401);
+    let res = await post('good.jwt.token-1234567890', { text: 'Добавь задачу купить чай завтра в 18:30' });
+    let j = await res.json();
+    assert.strictEqual(res.status, 200);
+    assert.match(j.text, /Купить чай.*завтра в 18:30/);
+    assert.strictEqual(j.changed, true);
+    res = await post('good.jwt.token-1234567890', { text: 'удали задачу купить чай' });
+    j = await res.json();
+    assert.ok(j.state.pending);
+    j = await (await post('good.jwt.token-1234567890', { text: 'да', state: j.state })).json();
+    assert.match(j.text, /Удалила/);
+    // навык Яндекса по секретному адресу работает как раньше
+    const y = await fetch(url.replace('/chat', '/abcdefabcdefabcdef'), { method: 'POST', body: JSON.stringify({ version: '1.0', request: { original_utterance: 'ping' } }) });
+    assert.strictEqual((await y.json()).response.text, 'pong');
+  } finally {
+    srv.close();
+  }
+});
+
+test('история: запросы с колонки и с сайта видны вошедшему', async () => {
+  const { createServer } = require('../src/server');
+  const { createHistory } = require('../src/history');
+  const srv = createServer({
+    api: new FakeApi(), cfg: { secret: 'abcdefabcdefabcdef', offset: 180 }, log: { error() {} }, history: createHistory(null),
+    verifyUser: async (t) => (t === 'good.jwt.token-1234567890' ? { id: 1 } : null),
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}/alice`;
+  const auth = { Authorization: 'Bearer good.jwt.token-1234567890', 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${base}/abcdefabcdefabcdef`, { method: 'POST', body: JSON.stringify({ request: { original_utterance: 'помощь', nlu: { tokens: ['помощь'] } } }) });
+    await fetch(`${base}/chat`, { method: 'POST', headers: auth, body: JSON.stringify({ text: 'что у меня' }) });
+    assert.strictEqual((await fetch(`${base}/history`)).status, 401);
+    const { items } = await (await fetch(`${base}/history`, { headers: auth })).json();
+    assert.deepStrictEqual(items.map((i) => [i.source, i.said]), [['alice', 'помощь'], ['site', 'что у меня']]);
+  } finally {
+    srv.close();
+  }
+});
+
+test('заметки к задаче: добавить голосом и с сайта, переспросить, прочитать', async () => {
+  const api = new FakeApi();
+  await api.createTask(1, { title: 'Купить чай', description: '' });
+  await api.createTask(1, { title: 'Купить чайник', description: '<p>Старая &amp; важная</p>' });
+  assert.strictEqual(P.detectIntent(P.tokenize('добавь заметку к задаче купить чай')).intent, 'noteAdd');
+  assert.strictEqual(P.detectIntent(P.tokenize('прочитай заметки к задаче купить чай')).intent, 'noteRead');
+
+  let out = await say(api, 'добавь заметку к задаче купить чай позвонить завтра в 10');
+  assert.match(out.text, /Записала заметку к «Купить чай»/);
+  assert.strictEqual(out.changed, true);
+  assert.strictEqual(api.tasks[0].description, '<p>Позвонить завтра в 10</p>'); // дата осталась в тексте
+
+  out = await say(api, 'заметка купить чай: взять <b>улун</b> 18:30');
+  assert.strictEqual(api.tasks[0].description, '<p>Позвонить завтра в 10</p><p>Взять &lt;b&gt;улун&lt;/b&gt; 18:30</p>');
+
+  out = await say(api, 'добавь заметку к задаче купить чайник');
+  assert.match(out.text, /Что записать/);
+  out = await say(api, 'стеклянный на литр', [], out.state);
+  assert.match(out.text, /Записала/);
+  assert.match(api.tasks[1].description, /<p>Стеклянный на литр<\/p>$/);
+
+  out = await say(api, 'прочитай заметки к задаче купить чай');
+  assert.strictEqual(out.text, 'Заметки к «Купить чай»:\n1. Позвонить завтра в 10\n2. Взять <b>улун</b> 18:30');
+  out = await say(api, 'заметки купить чайник');
+  assert.match(out.text, /1\. Старая & важная\n2\. Стеклянный на литр/);
+  out = await say(api, 'добавь заметку к задаче полить кактус');
+  assert.match(out.text, /Не нашла/);
+  assert.strictEqual((await say(api, 'добавь задачу купить мёд')).changed, true); // обычное «добавь» не сломалось
+});

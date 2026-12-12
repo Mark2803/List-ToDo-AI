@@ -29,4 +29,8 @@ nginx -t
 
 systemctl restart vikunja
 sleep 3
-curl -fsS "https://$DOMAIN/" | grep -q 'branding/brand.css' && echo "ГОТОВО: обновите страницу (Ctrl+F5)" || { echo "Стили не вставились, пришлите вывод этой команды"; exit 1; }
+curl -fsS "https://$DOMAIN/" | grep -q 'branding/brand.css' || { echo "Стили не вставились, пришлите вывод этой команды"; exit 1; }
+curl -fsS "https://$DOMAIN/branding/assistant.js" | grep -q 'tmAssistant' || { echo "Окно помощника не отдаётся, пришлите вывод этой команды"; exit 1; }
+code=$(curl -s -o /dev/null -w '%{http_code}' "https://$DOMAIN/alice/history")
+[ "$code" = "401" ] && echo "Окно помощника: сервер на месте (без входа не пускает — так и надо)" || echo "ВНИМАНИЕ: /alice/history ответил $code (ждали 401)"
+echo "ГОТОВО: обновите страницу (Ctrl+F5, при необходимости дважды)"

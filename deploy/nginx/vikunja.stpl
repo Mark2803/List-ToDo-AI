@@ -30,11 +30,21 @@ server {
 		expires 1h;
 	}
 
+	# Значок вкладки — эмблема магазина, а не лама
+	location = /favicon.ico {
+		alias /opt/list-todo-ai/branding/favicon.ico;
+		expires 1h;
+	}
+
 	location / {
 		proxy_pass http://127.0.0.1:3456;
 		# Без сжатия от Vikunja, чтобы nginx мог вставить наши стили в страницу
 		proxy_set_header Accept-Encoding "";
 		sub_filter '</head>' '<link rel="stylesheet" href="/branding/brand.css"><script src="/branding/brand.js" defer></script></head>';
+		sub_filter '<title>Vikunja</title>' '<title>Задачи · Чайный Мастер</title>';
+		sub_filter 'href="/favicon.ico"' 'href="/branding/icon.svg" type="image/svg+xml"';
+		sub_filter '/images/icons/apple-touch-icon-180x180.png' '/branding/icon.svg';
+		sub_filter 'href="/manifest.webmanifest"' 'href="/branding/manifest.webmanifest"';
 		sub_filter_once on;
 		proxy_http_version 1.1;
 		proxy_set_header Host $host;

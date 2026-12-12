@@ -58,8 +58,23 @@ class Vikunja {
     throw lastErr;
   }
 
+  // Проверка входа пользователя Vikunja (для окна помощника на сайте): токен из браузера → данные пользователя
+  async userFromToken(userToken) {
+    const res = await fetch(this.base + '/user', {
+      headers: { Authorization: `Bearer ${userToken}` },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!res.ok) return null;
+    const u = await res.json().catch(() => null);
+    return u && u.id ? u : null;
+  }
+
   createTask(projectId, task) {
     return this.call('PUT', `/projects/${projectId}/tasks`, task);
+  }
+
+  getTask(id) {
+    return this.call('GET', `/tasks/${id}`);
   }
 
   // Vikunja перезаписывает задачу целиком, поэтому сначала читаем её, потом меняем поля
