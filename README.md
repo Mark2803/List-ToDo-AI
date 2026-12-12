@@ -75,7 +75,7 @@ bash /opt/list-todo-ai/deploy/install-alice.sh
 14 сценариев: помощь, добавление, напоминание с днём недели и временем, задача на 3 дня, «что у меня завтра», выполнение, перенос, удаление с подтверждением, непонятная фраза; тестовые задачи в конце удаляются. Адрес навыка печатает `bash deploy/check.sh` на сервере.
 
 ```powershell
-$f="$env:TEMP\test-alice.ps1"; irm https://raw.githubusercontent.com/Mark2803/List-ToDo-AI/main/tools/test-alice.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
+$f="$env:TEMP\test-alice.ps1"; irm https://raw.githubusercontent.com/Mark2803/List-ToDo-AI/main/tools/test-alice.ps1 -OutFile $f; Set-ExecutionPolicy -Scope Process Bypass -Force; & $f
 ```
 
 ## Проверка

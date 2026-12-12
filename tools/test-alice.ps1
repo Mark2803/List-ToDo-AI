@@ -1,7 +1,7 @@
 ﻿# Проверка навыка Алисы «Мои задачи» с компьютера (Windows PowerShell).
 # Отправляет навыку те же запросы, что и Яндекс, и печатает ответы. Тестовые задачи в конце удаляются.
 # Запуск:
-#   $f="$env:TEMP\test-alice.ps1"; irm https://raw.githubusercontent.com/Mark2803/List-ToDo-AI/main/tools/test-alice.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
+#   $f="$env:TEMP\test-alice.ps1"; irm https://raw.githubusercontent.com/Mark2803/List-ToDo-AI/main/tools/test-alice.ps1 -OutFile $f; Set-ExecutionPolicy -Scope Process Bypass -Force; & $f
 param([string]$Url = $env:ALICE_URL)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
