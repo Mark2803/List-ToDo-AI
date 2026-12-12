@@ -63,6 +63,41 @@ async function setupProject(api, log = console) {
     }
   }
 
+  // 6) Порядок (решение Марка: один проект «Чайный мастер»): он — проект по умолчанию,
+  //    пустые «Входящие» — в архив, дублирующий фильтр «Мои открытые задачи» — убрать
+  try {
+    const me = await api.call('GET', '/user');
+    const settings = (me && me.settings) || {};
+    if (settings.default_project_id === project.id) log.log('«Чайный мастер» уже проект по умолчанию');
+    else {
+      // Vikunja принимает настройки только целиком
+      await api.call('POST', '/user/settings/general', { ...settings, default_project_id: project.id });
+      log.log('«Чайный мастер» — теперь проект по умолчанию');
+    }
+  } catch (err) {
+    log.log(`Проект по умолчанию поменять не удалось (${err.status || err.message}) — сделайте вручную: аватар справа вверху → «Настройки» → «Общие» → «Проект по умолчанию» → «Чайный мастер».`);
+  }
+  const fresh = (await api.call('GET', '/projects')) || [];
+  const openIds = new Set((await api.openTasks()).map((t) => t.project_id));
+  for (const p of fresh.filter((x) => x.id > 0 && !x.is_archived && INBOX.has(String(x.title).trim().toLowerCase()))) {
+    if (openIds.has(p.id)) { log.log(`«${p.title}» не убираю: там есть открытые задачи`); continue; }
+    try {
+      const full = await api.call('GET', `/projects/${p.id}`);
+      await api.call('POST', `/projects/${p.id}`, { ...full, is_archived: true });
+      log.log(`«${p.title}» убраны в архив (вернуть: «Проекты» → «Показать архив»)`);
+    } catch (err) {
+      log.log(`«${p.title}» убрать в архив не удалось (${err.status || err.message})`);
+    }
+  }
+  for (const f of fresh.filter((x) => x.id < -1 && /^(мои открытые задачи|my open tasks)$/i.test(String(x.title).trim()))) {
+    try {
+      await api.call('DELETE', `/filters/${-f.id - 1}`);
+      log.log(`Фильтр «${f.title}» убран (то же самое показывает «Обзор»)`);
+    } catch (err) {
+      log.log(`Фильтр «${f.title}» убрать не удалось (${err.status || err.message})`);
+    }
+  }
+
   // 5) Проверка, что у ключа посредника есть права на метки и подзадачи (нужны секретарю)
   try {
     await api.labels();

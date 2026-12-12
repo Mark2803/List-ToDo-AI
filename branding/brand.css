@@ -18,3 +18,6 @@
   content: ''; inline-size: 100px; block-size: 100px; margin-block-end: 1rem;
   background: url('/branding/icon.svg') center / contain no-repeat;
 }
+
+/* На странице «Проекты» — только проекты; фильтры («Срочные», «Важные»…) остаются в меню слева */
+.project-grid-item:has(.saved-filter-icon) { display: none !important; }
