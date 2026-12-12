@@ -222,14 +222,38 @@
   // Ответы голосом: сначала голос Яндекса (SpeechKit через наш сервер), если недоступен — голос браузера
   var audio = null;
   var yandexVoice = true;
-  function browserSpeak(text) {
+  // Голос браузера. В Chrome: русский голос выбираем явно (иначе бывает тишина),
+  // и не вызываем cancel() прямо перед speak() — из-за этого Chrome иногда молчит.
+  var ruVoice = null;
+  function pickVoice() {
     if (!window.speechSynthesis) return;
-    try {
-      window.speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(text);
-      u.lang = 'ru-RU';
-      window.speechSynthesis.speak(u);
-    } catch (e) { /* не страшно */ }
+    var list = window.speechSynthesis.getVoices() || [];
+    var ru = list.filter(function (v) { return /^ru/i.test(v.lang); });
+    ruVoice = ru.filter(function (v) { return /google/i.test(v.name); })[0]
+      || ru.filter(function (v) { return /(svetlana|irina|dariya|natalia|ekaterina)/i.test(v.name); })[0]
+      || ru[0] || null;
+  }
+  if (window.speechSynthesis) {
+    pickVoice();
+    window.speechSynthesis.onvoiceschanged = pickVoice;
+  }
+  function browserSpeak(text) {
+    var ss = window.speechSynthesis;
+    if (!ss) { setStatus('Этот браузер не умеет говорить вслух.', 'error'); return; }
+    if (!ruVoice) pickVoice();
+    var go = function () {
+      try {
+        var u = new SpeechSynthesisUtterance(String(text).replace(/[«»]/g, ''));
+        u.lang = 'ru-RU';
+        if (ruVoice) u.voice = ruVoice;
+        u.onerror = function (e) {
+          if (e.error === 'not-allowed') setStatus('Браузер не дал говорить вслух: нажмите на окно помощника и повторите.', 'error');
+        };
+        ss.resume(); // Chrome иногда «засыпает» на паузе
+        ss.speak(u);
+      } catch (e) { /* не страшно */ }
+    };
+    if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); } else go();
   }
   function stopSpeaking() {
     if (audio) { try { audio.pause(); } catch (e) { /* */ } audio = null; }
@@ -237,7 +261,7 @@
   }
   function speak(text) {
     if (!voiceOn() || !text) return;
-    stopSpeaking();
+    if (audio) { try { audio.pause(); } catch (e) { /* */ } audio = null; }
     if (!yandexVoice || !token()) { browserSpeak(text); return; }
     fetch('/alice/tts', {
       method: 'POST',

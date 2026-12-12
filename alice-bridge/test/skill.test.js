@@ -411,3 +411,35 @@ test('голос и напоминания для окна: только пос�
     srv.close();
   }
 });
+
+test('секретарь: «очисти список» → вопрос → «да» удаляет всё; память разговора уходит в модель', async () => {
+  const api = new FakeApi();
+  for (const t of ['A', 'B', 'C']) await api.createTask(1, { title: t });
+  const seen = [];
+  const llm = { async ask(messages) {
+    seen.push(messages);
+    const last = messages[messages.length - 1].content;
+    if (/очисти/i.test(last)) return JSON.stringify({ actions: [...messages[0].content.matchAll(/id=(\d+)/g)].map((m) => ({ type: 'delete', id: +m[1] })), reply: 'Удалить все задачи?' });
+    return JSON.stringify({ actions: [], reply: 'Поняла. Что нужно сделать?' });
+  } };
+  const ctx = { api, offset: OFFSET, llm };
+  const body = (t, st) => ({ request: req(t), state: { session: st || {} }, session: { new: false } });
+  let out = await handle(body('Очисти весь список задач'), ctx);
+  assert.match(out.text, /^Удалить задачи \(3\): «A», «B», «C»\? Скажите «да» или «нет»\.$/);
+  assert.strictEqual(api.tasks.length, 3);
+  out = await handle(body('да', out.state), ctx);
+  assert.match(out.text, /^Удалила/);
+  assert.strictEqual(api.tasks.length, 0);
+  assert.strictEqual(seen.length, 1); // «да» не ушло в модель
+  // следующая фраза идёт в модель вместе с прошлыми репликами
+  await handle(body('а теперь что', out.state), ctx);
+  const msgs = seen[1];
+  assert.deepStrictEqual(msgs.slice(1, -1).map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+  assert.strictEqual(msgs[1].content, 'Очисти весь список задач');
+  // «нет» снимает вопрос
+  for (const t of ['X']) await api.createTask(1, { title: t });
+  out = await handle(body('очисти всё'), ctx);
+  out = await handle(body('нет', out.state), ctx);
+  assert.strictEqual(out.text, 'Хорошо, не удаляю.');
+  assert.strictEqual(api.tasks.length, 1);
+});

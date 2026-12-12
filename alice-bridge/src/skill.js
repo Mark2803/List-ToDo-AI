@@ -326,15 +326,28 @@ async function handle(body, ctx) {
   const state = (body.state && body.state.session) || {};
   const said = (req.original_utterance || req.command || '').trim();
   const isNewEmpty = body.session && body.session.new && !said;
-  if (ctx.llm && said && said.toLowerCase() !== 'ping' && !isNewEmpty && !state.pending) {
+  const history = Array.isArray(state.history) ? state.history : [];
+  // Ответ «да/нет» на вопрос об удалении — обрабатываем сами; другая фраза — вопрос снят, говорим с нейросетью
+  const first = P.tokenize(said)[0] || '';
+  const answersPending = state.pending && (YES.has(first) || NO.has(first) || state.pending.action !== 'delete');
+  let out = null;
+  if (ctx.llm && said && said.toLowerCase() !== 'ping' && !isNewEmpty && !answersPending) {
     try {
-      const out = await runAgent(said, ctx, { dateFields });
-      if (out) return out;
+      out = await runAgent(said, { ...ctx, history }, { dateFields });
     } catch (e) {
       (ctx.log || console).error(`[agent] ${e.message}`);
     }
   }
-  return handleSimple(body, ctx);
+  if (!out) {
+    const b = answersPending ? body : { ...body, state: { session: {} } };
+    out = await handleSimple(b, ctx);
+  }
+  // Память разговора (последние 4 реплики) — чтобы «да», «её», «эту» были понятны
+  if (said && said.toLowerCase() !== 'ping') {
+    const h = history.concat([{ u: said.slice(0, 200), a: String(out.text || '').slice(0, 300) }]).slice(-4);
+    out.state = { ...(out.state || {}), history: h };
+  }
+  return out;
 }
 
 module.exports = { handle, dateFields, sayWhen, daysWord, notesFromHtml };

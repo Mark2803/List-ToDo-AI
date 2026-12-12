@@ -89,7 +89,8 @@ function systemPrompt({ now, tasks, labels, offset }) {
 - «Разбей / декомпозируй задачу» — subtasks: разумные шаги (3–7), если Марк сам их не перечислил.
 - Ссылайся на существующие задачи только по id из списка ниже. Если непонятно, о какой задаче речь, — ничего не делай и переспроси в reply.
 - Вопросы («что у меня завтра», «что срочного», «что в заметках») — без действий, ответ в reply по списку ниже: сначала самое важное и просроченное.
-- Удаление выполняется только после подтверждения — в reply спроси «Удалить …? Скажите да или нет».
+- Удалить / убрать / очистить — ВСЕГДА пиши действие delete для каждой такой задачи (для «очисти весь список» — для всех задач из списка). Подтверждение у Марка спросит система сама, ты в reply не спрашивай.
+- Учитывай предыдущие реплики разговора: «да», «эту», «её», «ещё одну» относятся к сказанному раньше.
 - reply — коротко, по-русски, без смайликов и разметки: ответ прозвучит голосом.
 - Не придумывай задачи, которых Марк не просил.
 
@@ -161,15 +162,17 @@ async function runAgent(said, ctx, { dateFields }) {
     api.labels ? api.labels().catch(() => []) : [],
   ]);
   const labelCache = Array.isArray(labels) ? labels.slice() : [];
+  const past = Array.isArray(ctx.history) ? ctx.history.slice(-4) : [];
   const content = await llm.ask([
     { role: 'system', content: systemPrompt({ now, tasks, labels: labelCache, offset }) },
+    ...past.flatMap((h) => [{ role: 'user', content: String(h.u || '') }, { role: 'assistant', content: JSON.stringify({ actions: [], reply: String(h.a || '') }) }]),
     { role: 'user', content: String(said).slice(0, 800) },
   ], { timeoutMs: ctx.llmTimeoutMs || 3000 });
   const j = extractJson(content);
   if (!j || (!Array.isArray(j.actions) && typeof j.reply !== 'string')) return null;
 
   const byId = new Map(tasks.map((t) => [Number(t.id), t]));
-  const actions = (Array.isArray(j.actions) ? j.actions : []).slice(0, 15);
+  const actions = (Array.isArray(j.actions) ? j.actions : []).slice(0, 100);
   const problems = [];
   let changed = false;
   let pendingDelete = null;
@@ -243,8 +246,10 @@ async function runAgent(said, ctx, { dateFields }) {
   let text = String(j.reply || '').trim() || (changed ? 'Готово.' : 'Не поняла, повторите, пожалуйста.');
   const out = { changed };
   if (pendingDelete) {
-    const names = pendingDelete.map((x) => `«${x.title}»`).join(', ');
-    if (!/удалить/i.test(text)) text = `Удалить ${names}? Скажите «да» или «нет».`;
+    const shown = pendingDelete.slice(0, 5).map((x) => `«${x.title}»`).join(', ');
+    const names = pendingDelete.length > 5 ? `${shown} и ещё ${pendingDelete.length - 5}` : shown;
+    const head = changed && text ? `${text} ` : '';
+    text = `${head}Удалить ${pendingDelete.length > 1 ? `задачи (${pendingDelete.length}): ` : ''}${names}? Скажите «да» или «нет».`;
     out.state = { pending: { action: 'delete', id: pendingDelete[0].id, title: names, ids: pendingDelete.map((x) => x.id) } };
   }
   if (problems.length) text += ` (Не всё получилось: ${[...new Set(problems)].join('; ')}.)`;
