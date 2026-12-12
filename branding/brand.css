@@ -1,0 +1,13 @@
+/* Оформление «Чайный Мастер» поверх Vikunja. Подключается через nginx (шаблон vikunja), сама Vikunja не меняется.
+   Классы взяты из исходников Vikunja 2.8; после обновления Vikunja проверить, что всё ещё скрыто. */
+
+/* «При поддержке Vikunja» внизу меню и на страницах по ссылке */
+.menu-bottom-link { display: none !important; }
+
+/* Ламы: картинка на главной, фон страницы входа, фон «нет связи» */
+.llama-cool { display: none !important; }
+.no-auth-wrapper { background-image: none !important; }
+.offline { background-image: none !important; }
+
+/* Фото на странице входа → фирменный фиолетовый, как в инструментах «Менеджмента» */
+.noauth-container .image { background: linear-gradient(135deg, #3b1d5a 0%, #7b2cbf 100%) !important; }

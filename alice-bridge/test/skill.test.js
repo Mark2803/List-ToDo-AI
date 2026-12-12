@@ -99,3 +99,68 @@ test('не находит несуществующую задачу', async () =
   const out = await say(api, 'выполнил полёт на марс', []);
   assert.match(out.text, /Не нашла/);
 });
+
+test('длительность: «с понедельника на 3 дня» и «на неделю»', async () => {
+  const api = new FakeApi();
+  let out = await say(api, 'добавь задачу обновить карточки в понедельник на 3 дня', []);
+  assert.strictEqual(api.tasks[0].title, 'Обновить карточки');
+  assert.strictEqual(api.tasks[0].start_date, '2026-12-13T21:00:00Z'); // пн 14.12 00:00 МСК
+  assert.strictEqual(api.tasks[0].end_date, '2026-12-16T20:59:00Z'); // ср 16.12 23:59 МСК
+  assert.match(out.text, /3 дня/);
+
+  out = await say(api, 'добавь задачу ремонт склада на неделю', []);
+  assert.strictEqual(api.tasks[1].title, 'Ремонт склада');
+  assert.strictEqual(api.tasks[1].start_date, '2026-12-11T21:00:00Z'); // с сегодня
+  assert.strictEqual(api.tasks[1].end_date, '2026-12-18T20:59:00Z');
+
+  // многодневная задача видна в каждом своём дне
+  out = await say(api, 'что у меня во вторник', []);
+  assert.match(out.text, /Обновить карточки/);
+
+  // перенос сохраняет длительность
+  await say(api, 'перенеси обновить карточки на среду', []);
+  assert.strictEqual(api.tasks[0].start_date, '2026-12-15T21:00:00Z');
+  assert.strictEqual(api.tasks[0].end_date, '2026-12-18T20:59:00Z');
+});
+
+test('напоминания в Telegram: отправляет один раз и только пришедшие', async () => {
+  const { checkReminders } = require('../src/reminders');
+  const now = Date.UTC(2026, 11, 12, 10, 0, 0);
+  const tasks = [
+    { id: 1, title: 'Позвонить <поставщику>', due_date: '2026-12-12T15:00:00Z', reminders: [{ reminder: '2026-12-12T09:59:00Z' }] },
+    { id: 2, title: 'Будущее', reminders: [{ reminder: '2026-12-12T11:00:00Z' }] },
+    { id: 3, title: 'Старое', reminders: [{ reminder: '2026-12-10T09:00:00Z' }] },
+  ];
+  const api = { openTasks: async () => tasks };
+  const sent = [];
+  const state = { since: now - 10 * 60000, sent: {} };
+  await checkReminders({ api, send: async (t) => sent.push(t), state, nowMs: now, publicUrl: 'https://todo.example' });
+  assert.strictEqual(sent.length, 1);
+  assert.match(sent[0], /Позвонить &lt;поставщику&gt;/);
+  assert.match(sent[0], /Срок: 12\.12 18:00/);
+  assert.match(sent[0], /todo\.example\/tasks\/1/);
+  await checkReminders({ api, send: async (t) => sent.push(t), state, nowMs: now + 60000 });
+  assert.strictEqual(sent.length, 1);
+});
+
+test('настройка проекта: создаёт «Чайный мастер», Гант первым, переносит из «Входящих»', async () => {
+  const { setupProject } = require('../src/setup-project');
+  const calls = [];
+  const tasks = [{ id: 7, project_id: 1, title: 'Купить чай' }];
+  const api = {
+    async call(method, path, body) {
+      calls.push([method, path, body]);
+      if (method === 'GET' && path === '/projects') return [{ id: 1, title: 'Inbox' }, { id: -1, title: 'Фильтр' }];
+      if (method === 'PUT' && path === '/projects') return { id: 5, title: body.title };
+      if (method === 'GET' && path === '/projects/5/views') return [{ id: 11, view_kind: 'list', position: 100 }, { id: 12, view_kind: 'gantt', position: 200 }];
+      return {};
+    },
+    async openTasks() { return tasks; },
+    async updateTask(id, ch) { Object.assign(tasks.find((t) => t.id === id), ch); },
+  };
+  const id = await setupProject(api, { log() {} });
+  assert.strictEqual(id, 5);
+  const viewUpdate = calls.find(([m, p]) => m === 'POST' && p === '/projects/5/views/12');
+  assert.ok(viewUpdate && viewUpdate[2].position < 100);
+  assert.strictEqual(tasks[0].project_id, 5);
+});

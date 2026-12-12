@@ -8,6 +8,9 @@ const WEEKDAYS = {
   'пятница': 5, 'пятницу': 5, 'суббота': 6, 'субботу': 6, 'воскресенье': 0,
 };
 const DATE_PREPOSITIONS = new Set(['на', 'в', 'во', 'к', 'до', 'с']);
+const NUMBER_WORDS = { 'один': 1, 'одну': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8, 'девять': 9, 'десять': 10 };
+const DAY_WORDS = new Set(['день', 'дня', 'дней', 'сутки']);
+const WEEK_WORDS = new Set(['неделю', 'недели', 'недель']);
 
 const INTENTS = [
   { name: 'help', re: /^(помощь|справка|что ты умеешь|что умеешь|как пользоваться)/ },
@@ -117,6 +120,25 @@ function extractDate(tokens, entities, now) {
   return { when, dropped: drop };
 }
 
+// Длительность: «на 3 дня», «на два дня», «на неделю», «на 2 недели» → число дней (или null)
+function extractDuration(tokens, dropped) {
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== 'на' || dropped.has(i)) continue;
+    let n = 1;
+    let j = i + 1;
+    const num = /^\d+$/.test(tokens[j] || '') ? Number(tokens[j]) : NUMBER_WORDS[tokens[j]];
+    if (num !== undefined) { n = num; j++; }
+    const unit = tokens[j];
+    if (!DAY_WORDS.has(unit) && !WEEK_WORDS.has(unit)) continue;
+    if (num === undefined && DAY_WORDS.has(unit)) continue; // «на день» — не длительность
+    const days = WEEK_WORDS.has(unit) ? n * 7 : n;
+    if (days < 1 || days > 366) continue;
+    for (let k = i; k <= j; k++) dropped.add(k);
+    return days;
+  }
+  return null;
+}
+
 // Главная функция: из запроса Алисы делает команду.
 function parseRequest(request, offsetMinutes, nowMs) {
   const now = shiftedNow(offsetMinutes, nowMs);
@@ -125,13 +147,14 @@ function parseRequest(request, offsetMinutes, nowMs) {
     : tokenize(request.command || request.original_utterance);
   const { intent, consumed } = detectIntent(tokens);
   const { when, dropped } = extractDate(tokens, request.nlu && request.nlu.entities, now);
+  const durationDays = extractDuration(tokens, dropped);
 
   let words = tokens.filter((_, i) => i >= consumed && !dropped.has(i));
   if (intent === 'done') {
     while (words.length && DONE_TRAILING.has(words[words.length - 1])) words.pop();
   }
   if (intent === 'add' && words[0] === 'что') words = words.slice(1); // «напомни что надо...»
-  return { intent, title: words.join(' '), when, now, raw: tokens.join(' ') };
+  return { intent, title: words.join(' '), when, durationDays, now, raw: tokens.join(' ') };
 }
 
 // Перевод сдвинутого времени обратно в настоящий UTC

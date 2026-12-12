@@ -47,6 +47,8 @@ MemoryMax=80M
 NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true
+# Здесь посредник помнит, какие напоминания уже отправил в Telegram
+StateDirectory=alice-bridge
 
 [Install]
 WantedBy=multi-user.target

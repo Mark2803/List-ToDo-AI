@@ -21,8 +21,18 @@ server {
 		client_max_body_size 64k;
 	}
 
+	# Оформление «Чайный Мастер» (логотип, значок, скрытие лам и «При поддержке Vikunja»)
+	location /branding/ {
+		alias /opt/list-todo-ai/branding/;
+		expires 1h;
+	}
+
 	location / {
 		proxy_pass http://127.0.0.1:3456;
+		# Без сжатия от Vikunja, чтобы nginx мог вставить наши стили в страницу
+		proxy_set_header Accept-Encoding "";
+		sub_filter '</head>' '<link rel="stylesheet" href="/branding/brand.css"><script src="/branding/brand.js" defer></script></head>';
+		sub_filter_once on;
 		proxy_http_version 1.1;
 		proxy_set_header Host $host;
 		proxy_set_header X-Real-IP $remote_addr;

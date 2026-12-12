@@ -40,11 +40,16 @@ function sayWhen(when, now) {
 }
 
 // Поля дат задачи: срок, начало и конец (для диаграммы Ганта) и напоминание
-function dateFields(when, offset, withReminder) {
+function dateFields(when, offset, withReminder, durationDays) {
   if (!when) return {};
   const d = when.date;
   let start; let end; let due;
-  if (when.hasTime) {
+  if (durationDays && durationDays > 1) {
+    // Многодневная задача: полоса на Ганте с этого дня на N дней
+    start = P.startOfDay(d);
+    end = new Date(start.getTime() + durationDays * 86400000 - 60000);
+    due = end;
+  } else if (when.hasTime) {
     start = d;
     end = new Date(d.getTime() + 3600000);
     due = d;
@@ -64,6 +69,13 @@ function dateFields(when, offset, withReminder) {
     fields.reminders = [{ reminder: P.toUtcIso(r, offset) }];
   }
   return fields;
+}
+
+function daysWord(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  const w = m10 === 1 && m100 !== 11 ? 'день' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'дня' : 'дней';
+  return `${n} ${w}`;
 }
 
 function listText(tasks, header, now, offset) {
@@ -108,14 +120,17 @@ async function handle(body, ctx) {
       const isReminder = cmd.raw.startsWith('напомни');
       const title = P.capitalize(cmd.title);
       const pid = await api.defaultProject(projectId);
-      await api.createTask(pid, { title, ...dateFields(cmd.when, offset, isReminder) });
+      // «на 3 дня» без даты — начиная с сегодня
+      if (!cmd.when && cmd.durationDays) cmd.when = { date: P.startOfDay(now), hasTime: false };
+      await api.createTask(pid, { title, ...dateFields(cmd.when, offset, isReminder, cmd.durationDays) });
       if (!cmd.when) {
         return { text: isReminder
           ? `Добавила «${title}», но не поняла, когда напомнить. Скажите, например: «перенеси ${cmd.title} на завтра в 10».`
           : `Добавила задачу «${title}».` };
       }
       const r = isReminder ? (cmd.when.hasTime ? ', напомню' : ', напомню в 9 утра') : '';
-      return { text: `Добавила «${title}» на ${sayWhen(cmd.when, now)}${r}.` };
+      const len = cmd.durationDays > 1 ? `, ${daysWord(cmd.durationDays)}` : '';
+      return { text: `Добавила «${title}» на ${sayWhen(cmd.when, now)}${len}${r}.` };
     }
 
     case 'list': {
@@ -123,9 +138,13 @@ async function handle(body, ctx) {
       const day = cmd.when ? cmd.when.date : now;
       const isToday = sameDay(day, now);
       const due = (t) => parseVikunjaDate(t.due_date, offset);
+      const dayStart = P.startOfDay(day);
       const forDay = tasks.filter((t) => {
         const d = due(t);
-        return d && (sameDay(d, day) || (isToday && d < P.startOfDay(now)));
+        const s0 = parseVikunjaDate(t.start_date, offset);
+        const e0 = parseVikunjaDate(t.end_date, offset);
+        const spans = s0 && e0 && P.startOfDay(s0) <= dayStart && e0 >= dayStart; // многодневная задача идёт в этот день
+        return (d && (sameDay(d, day) || (isToday && d < P.startOfDay(now)))) || spans;
       });
       if (forDay.length) return { text: listText(forDay, `На ${sayDay(day, now)}:`, now, offset) };
       if (!tasks.length) return { text: 'Открытых задач нет. Можно отдыхать!' };
@@ -152,7 +171,12 @@ async function handle(body, ctx) {
       }
       if (!cmd.when) return { text: `На когда перенести «${task.title}»? Скажите, например: «перенеси ${cmd.title} на завтра».` };
       const hadReminder = Array.isArray(task.reminders) && task.reminders.length > 0;
-      await api.updateTask(task.id, dateFields(cmd.when, offset, hadReminder || cmd.when.hasTime));
+      // Многодневная задача переносится целиком, длительность сохраняется (если не названа новая)
+      let days = cmd.durationDays;
+      const s0 = parseVikunjaDate(task.start_date, offset);
+      const e0 = parseVikunjaDate(task.end_date, offset);
+      if (!days && s0 && e0) days = Math.round((P.startOfDay(e0) - P.startOfDay(s0)) / 86400000) + 1;
+      await api.updateTask(task.id, dateFields(cmd.when, offset, hadReminder || cmd.when.hasTime, days));
       return { text: `Перенесла «${task.title}» на ${sayWhen(cmd.when, now)}.` };
     }
 
@@ -161,4 +185,4 @@ async function handle(body, ctx) {
   }
 }
 
-module.exports = { handle, dateFields, sayWhen };
+module.exports = { handle, dateFields, sayWhen, daysWord };

@@ -4,6 +4,7 @@
 const http = require('node:http');
 const { Vikunja } = require('./vikunja');
 const { handle } = require('./skill');
+const { startReminders } = require('./reminders');
 
 const cfg = {
   port: Number(process.env.PORT || 3500),
@@ -13,6 +14,12 @@ const cfg = {
   token: process.env.VIKUNJA_TOKEN || '',
   projectId: Number(process.env.VIKUNJA_PROJECT_ID || 0) || null,
   offset: Number(process.env.TZ_OFFSET_MINUTES || 180),
+  publicUrl: process.env.PUBLIC_URL || 'https://todo.tea-master-team.ru',
+  // Напоминания в Telegram (бот и посредник — как у админки магазина)
+  telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
+  telegramApiBase: process.env.TELEGRAM_API_BASE_URL || 'https://api.telegram.org',
+  stateDir: process.env.STATE_DIRECTORY || process.env.STATE_DIR || '/var/lib/alice-bridge',
 };
 
 if (!cfg.secret || !cfg.token) {
@@ -56,4 +63,5 @@ const server = http.createServer((req, res) => {
 
 server.listen(cfg.port, cfg.host, () => {
   console.log(`Alice bridge слушает ${cfg.host}:${cfg.port}`);
+  startReminders({ api, cfg });
 });
